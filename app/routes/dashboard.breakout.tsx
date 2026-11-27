@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~
 import { Input } from "~/components/ui/input";
 import { useToast } from "~/components/ui/use-toast";
 import { api, getWebSocketUrl } from "~/lib/api-client";
-import { TradingViewChart } from "~/app/components/ui/tradingview-chart";
+import { KiteChart } from "~/app/components/ui/kite-chart";
 
 export const meta: MetaFunction = () => {
   return [{ title: "Nifty Breakout Strategy | Admin Dashboard" }];
@@ -571,15 +571,7 @@ export default function BreakoutStrategy() {
       {/* Price Chart Panel */}
         <div className="bg-white rounded-lg shadow p-4 mt-5">
           <h3 className="text-lg font-semibold mb-4">Price Chart</h3>
-          <div className="h-[400px] w-full">
-            <TradingViewChart 
-              symbol="NSE:NIFTY" 
-              interval="1"
-              theme="light"
-              height={400}
-              // autosize={true}
-            />
-          </div>
+          <KiteChart height={400} highestHigh={highestHigh} lowestLow={lowestLow} />
         </div>
     </div>
   );
