@@ -44,9 +44,11 @@ interface BacktestParameters {
   x_time: string;
   y_time: string;
   entry_time: string;
-  stop_loss: number;
-  target: number;
-  lot_size: number;
+  stop_loss: number | null;
+  target: number | null;
+  lot_size: number; // number of lots
+  contract_lot_size?: number; // units per lot
+  units?: number;
   instrument: number;
   start_date: string;
   end_date: string;
@@ -408,7 +410,7 @@ export default function BacktestStrategy() {
           {/* Entry Time */}
           <div className="flex-1">
             <label htmlFor="entryTime" className="block mb-1 text-sm font-medium text-slate-700">
-              Entry Time
+              Entry Time (no trades before)
             </label>
             <input
               type="time"
@@ -422,7 +424,7 @@ export default function BacktestStrategy() {
           {/* Stop Loss */}
           <div className="flex-1 mt-4 md:mt-0">
             <label htmlFor="stopLoss" className="block mb-1 text-sm font-medium text-slate-700">
-              Stop Loss (points)
+              Stop Loss (points, 0 = off)
             </label>
             <input
               type="number"
@@ -438,7 +440,7 @@ export default function BacktestStrategy() {
           {/* Target */}
           <div className="flex-1">
             <label htmlFor="target" className="block mb-1 text-sm font-medium text-slate-700">
-              Target (points)
+              Target (points, 0 = off)
             </label>
             <input
               type="number"
@@ -452,15 +454,21 @@ export default function BacktestStrategy() {
           {/* Lot Size */}
           <div className="flex-1 mt-4 md:mt-0">
             <label htmlFor="lotSize" className="block mb-1 text-sm font-medium text-slate-700">
-              Lot Size
+              Lots
             </label>
             <input
               type="number"
               id="lotSize"
+              min={1}
               value={lotSize}
               onChange={(e) => setLotSize(Number(e.target.value))}
               className="block w-full px-3 py-2 border rounded-md border-slate-300 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              {selectedSymbol?.lot_size
+                ? `1 lot = ${selectedSymbol.lot_size} units`
+                : "Units per lot come from the contract (NIFTY 50 index: the current NIFTY future's lot size)"}
+            </p>
           </div>
         </div>
 
@@ -521,11 +529,23 @@ export default function BacktestStrategy() {
                   </div>
                   <div>
                     <span className="text-sm text-slate-500">Stop Loss:</span>
-                    <span className="ml-2 font-medium text-slate-900">{backtestResults.parameters.stop_loss} points</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {backtestResults.parameters.stop_loss ? `${backtestResults.parameters.stop_loss} points` : "Off"}
+                    </span>
                   </div>
                   <div>
                     <span className="text-sm text-slate-500">Target:</span>
-                    <span className="ml-2 font-medium text-slate-900">{backtestResults.parameters.target} points</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {backtestResults.parameters.target ? `${backtestResults.parameters.target} points` : "Off"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-sm text-slate-500">Lots:</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {backtestResults.parameters.lot_size}
+                      {backtestResults.parameters.units != null &&
+                        ` (${backtestResults.parameters.units} units, ${backtestResults.parameters.contract_lot_size} per lot)`}
+                    </span>
                   </div>
                 </div>
               </div>

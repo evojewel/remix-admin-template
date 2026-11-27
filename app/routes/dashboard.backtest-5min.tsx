@@ -196,7 +196,7 @@ export default function BacktestFiveMin() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="lotSize">Lot Size</Label>
+          <Label htmlFor="lotSize">Lots (after a stop-loss the reversal trades double)</Label>
           <input
             id="lotSize"
             type="number"
