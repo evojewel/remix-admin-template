@@ -210,155 +210,27 @@ export default function BacktestStrategy() {
       });
 
       if (!response.ok) {
-        // API call failed, try loading mock data
-        console.warn("API call failed, using mock data");
-        await loadMockBacktestData();
+        // Never substitute generated data for a failed backtest: show the server's reason.
+        const detail = await response.json().then((b) => b?.detail).catch(() => null);
+        setBacktestResults(null);
+        setError(`Backtest failed (${response.status}): ${detail ?? response.statusText}`);
         return;
       }
 
       const data = await response.json();
       setBacktestResults(data);
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        setError(`Warning: ${data.warnings.join(" ")}`);
+      }
     } catch (err) {
       console.error("Error running backtest:", err);
-      setError("Failed to run backtest. Using mock data instead.");
-      // Try to load mock data as fallback
-      await loadMockBacktestData();
+      setBacktestResults(null);
+      setError("Backtest failed: could not reach the API server.");
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Function to load mock backtest data
-  const loadMockBacktestData = async () => {
-    try {
-      // Generate mock data directly in the frontend
-      const mockData = generateMockBacktestData(
-        startDate,
-        endDate || startDate,
-        xTime,
-        yTime,
-        entryTime,
-        stopLoss,
-        target
-      );
-
-      setBacktestResults(mockData);
-    } catch (error) {
-      console.error("Error generating mock data:", error);
-      setError("Failed to generate mock data");
-    }
-  };
-
-  // Function to generate mock data
-  const generateMockBacktestData = (
-    startDate: string,
-    endDate: string,
-    xTime: string,
-    yTime: string,
-    entryTime: string,
-    stopLoss: number,
-    target: number
-  ) => {
-    const start = new Date(startDate);
-    const end = new Date(endDate);
-    const daysDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-
-    const results = [];
-    for (let i = 0; i < daysDiff; i++) {
-      const day = new Date(start);
-      day.setDate(day.getDate() + i);
-
-      // Skip weekends
-      if (day.getDay() === 0 || day.getDay() === 6) {
-        continue;
-      }
-
-      const dayStr = day.toISOString().split('T')[0];
-
-      // Random trade data
-      const basePrice = 22000 + Math.floor(Math.random() * 400) - 200;
-      const high = basePrice + Math.floor(Math.random() * 100) + 50;
-      const low = basePrice - Math.floor(Math.random() * 100) - 50;
-      const position = Math.random() > 0.5 ? "LONG" : "SHORT";
-
-      let entryPrice, exitPrice, profitLoss;
-
-      if (position === "LONG") {
-        entryPrice = high;
-        // 70% chance of profit
-        if (Math.random() < 0.7) {
-          exitPrice = entryPrice + Math.floor(Math.random() * Number(target)) + 10;
-          profitLoss = exitPrice - entryPrice;
-        } else {
-          exitPrice = entryPrice - Math.floor(Math.random() * Number(stopLoss)) - 10;
-          profitLoss = exitPrice - entryPrice;
-        }
-      } else {
-        entryPrice = low;
-        // 70% chance of profit
-        if (Math.random() < 0.7) {
-          exitPrice = entryPrice - Math.floor(Math.random() * Number(target)) - 10;
-          profitLoss = entryPrice - exitPrice;
-        } else {
-          exitPrice = entryPrice + Math.floor(Math.random() * Number(stopLoss)) + 10;
-          profitLoss = entryPrice - exitPrice;
-        }
-      }
-
-      results.push({
-        date: dayStr,
-        high,
-        low,
-        position,
-        entry_price: entryPrice,
-        exit_price: exitPrice,
-        entry_time: `${dayStr} ${entryTime}`,
-        exit_time: `${dayStr} ${yTime}`,
-        profit_loss: profitLoss,
-        stop_loss_hit: profitLoss < 0,
-        target_hit: profitLoss > 0
-      });
-    }
-
-    // Calculate summary data
-    const totalTrades = results.length;
-    const winningTrades = results.filter(t => t.profit_loss > 0).length;
-    const losingTrades = results.filter(t => t.profit_loss < 0).length;
-    const breakEvenTrades = results.filter(t => t.profit_loss === 0).length;
-
-    const winRate = totalTrades > 0 ? winningTrades / totalTrades : 0;
-    const profits = results.map(t => t.profit_loss);
-    const totalProfitLoss = profits.reduce((sum, curr) => sum + curr, 0);
-    const avgProfitLoss = totalTrades > 0 ? totalProfitLoss / totalTrades : 0;
-    const maxProfit = profits.length > 0 ? Math.max(...profits) : 0;
-    const maxLoss = profits.length > 0 ? Math.min(...profits) : 0;
-
-    return {
-      summary: {
-        total_trades: totalTrades,
-        winning_trades: winningTrades,
-        losing_trades: losingTrades,
-        break_even_trades: breakEvenTrades,
-        win_rate: winRate,
-        total_profit_loss: totalProfitLoss,
-        avg_profit_loss: avgProfitLoss,
-        max_profit: maxProfit,
-        max_loss: maxLoss
-      },
-      parameters: {
-        x_time: xTime,
-        y_time: yTime,
-        entry_time: entryTime,
-        stop_loss: stopLoss,
-        target,
-        lot_size: lotSize,
-        instrument,
-        start_date: startDate,
-        end_date: endDate
-      },
-      results
-    };
-  };
 
   // Format date for display
   const formatDate = (dateString: string) => {
