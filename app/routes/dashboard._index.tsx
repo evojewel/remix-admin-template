@@ -57,7 +57,7 @@ export default function Dashboard() {
           </Button>
         </div>
         <div className="p-6 bg-white rounded-lg shadow">
-          <h2 className="text-lg font-semibold text-slate-900">Backtest</h2>
+          <h2 className="text-lg font-semibold text-slate-900">ORB Backtest</h2>
           <p className="mt-2 text-sm text-slate-600">
             Test trading strategies with historical data
           </p>

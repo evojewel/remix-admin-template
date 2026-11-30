@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import type { MetaFunction } from "@remix-run/node";
 import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
+import {
+  Analytics, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel, trailingRequest, type TrailingValues,
+} from "~/app/components/backtest/insights";
 
 // Local API URL handling (mirrors other routes)
 let API_URL = "https://algo-api.evoqins.dev";
@@ -27,6 +30,9 @@ interface DayTrades {
   entry: number;
   exit: number;
   lots: number;
+  entry_time: string;
+  exit_reason?: string;
+  costs?: number;
 }
 
 interface Algo2ResultItem {
@@ -49,6 +55,8 @@ interface Algo2Summary {
   avg_profit_loss: number;
   max_profit: number;
   max_loss: number;
+  gross_profit_loss?: number;
+  total_costs?: number;
 }
 
 interface Algo2Params {
@@ -60,6 +68,10 @@ interface Algo2Params {
   min_move: number;
   exchange: string;
   y_time: string; // Square-off
+  trail_sl_trigger?: number | null;
+  trail_sl_to?: number | null;
+  trail_target_trigger?: number | null;
+  trail_target_to?: number | null;
 }
 
 interface Algo2Response {
@@ -78,6 +90,8 @@ export default function BacktestFiveMin() {
   const [multiplier, setMultiplier] = useState(1.3);
   const [minMove, setMinMove] = useState(30);
   const [exchange, setExchange] = useState("NFO");
+  const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
+  const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Symbol search
   const [searchTerm, setSearchTerm] = useState("");
@@ -149,9 +163,14 @@ export default function BacktestFiveMin() {
           min_move: Number(minMove),
           exchange,
           y_time: yTime,
+          ...trailingRequest(trailing),
         } as Algo2Params),
       });
-      if (!res.ok) throw new Error(`Request failed: ${res.status}`);
+      if (!res.ok) {
+        // Show the server's reason (e.g. an incomplete trailing rule), not just the status code.
+        const detail = await res.json().then((b) => b?.detail).catch(() => null);
+        throw new Error(`Backtest failed (${res.status}): ${detail ?? res.statusText}`);
+      }
       const data = (await res.json()) as Algo2Response;
       setResponse(data);
     } catch (e: any) {
@@ -299,6 +318,11 @@ export default function BacktestFiveMin() {
           </div>
         </div>
 
+        <TrailingFields value={trailing} onChange={setTrailing} />
+        <p className="-mt-2 mb-4 text-xs text-slate-500">
+          Trailing applies to both legs. A stop moved by trailing ends the day without reversing; only the original stop reverses.
+        </p>
+
         <div className="flex mt-6">
           <Button type="button" onClick={runBacktest} disabled={isLoading || !startDate} className="w-full">
             {isLoading ? "Running..." : "Run Backtest"}
@@ -339,6 +363,10 @@ export default function BacktestFiveMin() {
                   <span className="text-sm text-slate-500">Target Multiplier:</span>
                   <span className="ml-2 font-medium text-slate-900">{response.parameters.multiplier}</span>
                 </div>
+                <div>
+                  <span className="text-sm text-slate-500">Trailing:</span>
+                  <span className="ml-2 font-medium text-slate-900">{trailingLabel(response.parameters)}</span>
+                </div>
               </div>
             </div>
 
@@ -352,7 +380,7 @@ export default function BacktestFiveMin() {
                 <div className="text-xl font-medium text-slate-900">{(response.summary.win_rate * 100).toFixed(1)}%</div>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
-                <div className="text-xs text-slate-500">Total P&L</div>
+                <div className="text-xs text-slate-500">Net P&L</div>
                 <div className={`text-xl font-medium ${response.summary.total_profit_loss >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                   {response.summary.total_profit_loss.toFixed(2)}
                 </div>
@@ -365,7 +393,18 @@ export default function BacktestFiveMin() {
               </div>
             </div>
 
-            <div className="mt-6">
+            <CostSummary summary={response.summary} />
+
+            <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
+            {tab === "Analytics" ? (
+              <Analytics
+                trades={response.results
+                  .filter((r) => r.trades.length > 0)
+                  .map((r) => ({ date: r.date, entry_time: r.trades[0].entry_time, profit_loss: r.profit_loss }))}
+                unitNote="One row per day: the session is the first entry's time, and the P&L includes the reversal if there was one."
+              />
+            ) : (
+            <div className="mt-2">
               <h3 className="mb-2 text-md font-medium text-slate-800">Daily Breakdown</h3>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-full divide-y divide-slate-200">
@@ -376,7 +415,7 @@ export default function BacktestFiveMin() {
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Fourth H/L</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Range</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Trades</th>
-                      <th className="px-3 py-3 text-right text-xs font-medium text-slate-500 uppercase tracking-wider">PnL</th>
+                      <th className="px-3 py-3 text-right text-xs font-medium text-slate-500 uppercase tracking-wider">Net PnL</th>
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-slate-200">
@@ -394,6 +433,12 @@ export default function BacktestFiveMin() {
                                   <span className={`px-2 py-0.5 text-xs rounded-full ${t.pos === 'LONG' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{t.pos}</span>
                                   <span className="text-xs text-slate-600">{t.entry} → {t.exit}</span>
                                   <span className="text-xs text-slate-500">x{t.lots}</span>
+                                  {t.exit_reason && (
+                                    <span className="text-xs text-slate-500">{t.exit_reason.replace("_", " ")}</span>
+                                  )}
+                                  {t.costs != null && (
+                                    <span className="text-xs text-slate-400">charges {t.costs.toFixed(0)}</span>
+                                  )}
                                 </div>
                               ))}
                             </div>
@@ -408,6 +453,7 @@ export default function BacktestFiveMin() {
                 </table>
               </div>
             </div>
+            )}
           </div>
         )}
       </div>

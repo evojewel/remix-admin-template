@@ -4,9 +4,12 @@ import { useNavigation } from "@remix-run/react";
 import { Button } from "~/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Label } from "~/components/ui/label";
+import {
+  Analytics, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel, trailingRequest, type TrailingValues,
+} from "~/app/components/backtest/insights";
 
 export const meta: MetaFunction = () => {
-  return [{ title: "Backtest Nifty Strategy | Admin Dashboard" }];
+  return [{ title: "ORB Backtest (opening-range breakout) | Admin Dashboard" }];
 };
 
 // Define API URL based on environment - but use useEffect for window access
@@ -38,6 +41,8 @@ interface BacktestSummary {
   avg_profit_loss: number;
   max_profit: number;
   max_loss: number;
+  gross_profit_loss?: number;
+  total_costs?: number;
 }
 
 interface BacktestParameters {
@@ -52,6 +57,10 @@ interface BacktestParameters {
   instrument: number;
   start_date: string;
   end_date: string;
+  trail_sl_trigger?: number | null;
+  trail_sl_to?: number | null;
+  trail_target_trigger?: number | null;
+  trail_target_to?: number | null;
 }
 
 interface BacktestResult {
@@ -68,9 +77,12 @@ interface BacktestResult {
   position: string;
   entry_time: string;
   exit_time: string;
-  profit_loss: number;
+  profit_loss: number; // net of charges
+  gross_profit_loss?: number;
+  costs?: number;
   stop_loss_hit: boolean;
   target_hit: boolean;
+  trailing_stop_hit?: boolean;
 }
 
 interface BacktestResponse {
@@ -93,6 +105,8 @@ export default function BacktestStrategy() {
   const [stopLoss, setStopLoss] = useState(50);
   const [target, setTarget] = useState(100);
   const [lotSize, setLotSize] = useState(1);
+  const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
+  const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
   const [isLoading, setIsLoading] = useState(false);
@@ -208,6 +222,7 @@ export default function BacktestStrategy() {
           stop_loss: stopLoss,
           target,
           lot_size: lotSize,
+          ...trailingRequest(trailing),
         }),
       });
 
@@ -266,7 +281,7 @@ export default function BacktestStrategy() {
 
   return (
     <div className="container mx-auto p-4">
-      <h1 className="text-2xl font-bold mb-4">Backtest Strategy</h1>
+      <h1 className="text-2xl font-bold mb-4">ORB Backtest (opening-range breakout)</h1>
 
       <div className="grid lg:grid-cols-2 md:grid-cols-2 sm:grid-cols-1 gap-4 mb-4">
         {/* Add exchange selection */}
@@ -472,6 +487,8 @@ export default function BacktestStrategy() {
           </div>
         </div>
 
+        <TrailingFields value={trailing} onChange={setTrailing} />
+
         <div className="flex mt-6">
           <Button
             type="button"
@@ -547,6 +564,12 @@ export default function BacktestStrategy() {
                         ` (${backtestResults.parameters.units} units, ${backtestResults.parameters.contract_lot_size} per lot)`}
                     </span>
                   </div>
+                  <div>
+                    <span className="text-sm text-slate-500">Trailing:</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {trailingLabel(backtestResults.parameters)}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -563,7 +586,7 @@ export default function BacktestStrategy() {
                   <div className="text-xl font-medium text-slate-900">{(backtestResults.summary.win_rate * 100).toFixed(1)}%</div>
                 </div>
                 <div className="p-4 bg-slate-50 rounded-lg">
-                  <div className="text-xs text-slate-500">Total P&L</div>
+                  <div className="text-xs text-slate-500">Net P&L</div>
                   <div className={`text-xl font-medium ${backtestResults.summary.total_profit_loss >= 0 ? 'text-green-600' : 'text-red-600'
                     }`}>
                     {backtestResults.summary.total_profit_loss.toFixed(2)}
@@ -579,7 +602,13 @@ export default function BacktestStrategy() {
               </div>
             </div>
 
-            <div className="mt-6">
+            <CostSummary summary={backtestResults.summary} />
+
+            <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
+            {tab === "Analytics" ? (
+              <Analytics trades={backtestResults.results} unitNote="One trade per day." />
+            ) : (
+            <div className="mt-2">
               <h3 className="mb-2 text-md font-medium text-slate-800">Detailed Results</h3>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-full divide-y divide-slate-200">
@@ -593,7 +622,9 @@ export default function BacktestStrategy() {
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Exit Price</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Breakout Entry Time</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Exit Time</th>
-                      <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">P/L</th>
+                      <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Gross P/L</th>
+                      <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Charges</th>
+                      <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Net P/L</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">SL Hit</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Target Hit</th>
                     </tr>
@@ -616,6 +647,8 @@ export default function BacktestStrategy() {
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.exit_price.toFixed(2)}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.entry_time ? new Date(result.entry_time).toLocaleTimeString() : "—"}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.exit_time ? new Date(result.exit_time).toLocaleTimeString() : "—"}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.gross_profit_loss?.toFixed(2) ?? "—"}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-500">{result.costs?.toFixed(2) ?? "—"}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm font-medium">
                           <span className={`${result.profit_loss > 0
                             ? "text-green-600"
@@ -629,6 +662,8 @@ export default function BacktestStrategy() {
                         <td className="px-3 py-2 whitespace-nowrap text-sm">
                           {result.stop_loss_hit ? (
                             <span className="inline-flex rounded-full bg-red-100 text-red-800 px-2 text-xs font-semibold">Yes</span>
+                          ) : result.trailing_stop_hit ? (
+                            <span className="inline-flex rounded-full bg-amber-100 text-amber-800 px-2 text-xs font-semibold">Trailed</span>
                           ) : (
                             <span className="inline-flex rounded-full bg-slate-100 text-slate-800 px-2 text-xs font-semibold">No</span>
                           )}
@@ -646,6 +681,7 @@ export default function BacktestStrategy() {
                 </table>
               </div>
             </div>
+            )}
           </div>
         )}
       </div>
