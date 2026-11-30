@@ -115,12 +115,14 @@ export function TrailingFields({ value, onChange }: { value: TrailingValues; onC
       <Ladder name="sl" what="Stop Loss" rows={value.sl} examples={[["50", "2"], ["75", "25"]]}
         onChange={(sl) => onChange({ ...value, sl })} />
       <div className="mt-4 border-t border-slate-100" />
-      <Ladder name="target" what="Target" rows={value.target} examples={[["95", "110"], ["115", "125"]]}
+      <Ladder name="target" what="Target" rows={value.target} examples={[["95", "110"], ["105", "125"]]}
         onChange={(target) => onChange({ ...value, target })} />
       <p className="mt-3 text-xs text-slate-500">
         Steps fire in order as price moves your way, each once. Each step needs a higher trigger and a higher level
         than the one before. The stop only ever tightens and the target only moves farther out; with Target off, the
-        first target step sets one. Leave a row empty to turn it off.
+        first target step sets one. A target step's trigger must be below the target in force, or that target is hit
+        first and the step never applies (on Algo 2 the target comes from the 4th candle, so it changes daily). Leave a
+        row empty to turn it off.
       </p>
     </div>
   );
