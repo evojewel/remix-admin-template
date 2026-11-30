@@ -1,82 +1,219 @@
 /**
- * Shared pieces of the two backtest pages: trailing stop/target inputs, the
- * gross / charges / net summary, and the analytics tab (success rate by weekday and by
- * entry session).
+ * Shared pieces of the two backtest pages: trailing stop/target ladders, the charges
+ * setting (kept in this browser), the gross / charges / net summary, and the analytics tab
+ * (success rate by weekday and by entry session).
  */
+
+import { useEffect, useState } from "react";
 
 const INPUT =
   "block w-full px-3 py-2 border rounded-md border-slate-300 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500";
 
 // ---------------------------------------------------------------- trailing inputs
 
-export interface TrailingValues {
-  slTrigger: string;
-  slTo: string;
-  targetTrigger: string;
-  targetTo: string;
+export interface TrailStepValue {
+  trigger: string;
+  to: string;
 }
 
-export const NO_TRAILING: TrailingValues = { slTrigger: "", slTo: "", targetTrigger: "", targetTo: "" };
+export interface TrailingValues {
+  sl: TrailStepValue[];
+  target: TrailStepValue[];
+}
 
-/** Request fields for the API: an empty trigger turns its rule off. */
+const EMPTY_STEP: TrailStepValue = { trigger: "", to: "" };
+export const NO_TRAILING: TrailingValues = { sl: [EMPTY_STEP], target: [EMPTY_STEP] };
+
+/** Request fields for the API: the steps of each ladder; a row with no trigger is off. */
 export function trailingRequest(v: TrailingValues) {
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
-  return {
-    trail_sl_trigger: num(v.slTrigger),
-    trail_sl_to: num(v.slTo),
-    trail_target_trigger: num(v.targetTrigger),
-    trail_target_to: num(v.targetTo),
-  };
+  const steps = (rows: TrailStepValue[]) =>
+    rows.filter((r) => r.trigger.trim() !== "").map((r) => ({ trigger: num(r.trigger), to: num(r.to) }));
+  return { trail_sl_steps: steps(v.sl), trail_target_steps: steps(v.target) };
 }
 
-interface TrailingParams {
+export interface TrailStepParam {
+  trigger?: number | null;
+  to?: number | null;
+}
+
+export interface TrailingParams {
   trail_sl_trigger?: number | null;
   trail_sl_to?: number | null;
   trail_target_trigger?: number | null;
   trail_target_to?: number | null;
+  trail_sl_steps?: TrailStepParam[] | null;
+  trail_target_steps?: TrailStepParam[] | null;
 }
 
 const signed = (n?: number | null) => (n == null ? "?" : n >= 0 ? `+${n}` : `${n}`);
 
-/** "SL to +2 at +50; Target to +110 at +95", or "Off". */
+/** "SL to +2 at +50, to +25 at +75; Target to +110 at +95", or "Off". */
 export function trailingLabel(p: TrailingParams): string {
+  const side = (name: string, steps?: TrailStepParam[] | null, trigger?: number | null, to?: number | null) => {
+    const list = (steps ?? (trigger ? [{ trigger, to }] : [])).filter((s) => s.trigger);
+    return list.length ? `${name} ${list.map((s) => `to ${signed(s.to)} at ${signed(s.trigger)}`).join(", ")}` : null;
+  };
   const parts = [
-    p.trail_sl_trigger ? `SL to ${signed(p.trail_sl_to)} at ${signed(p.trail_sl_trigger)}` : null,
-    p.trail_target_trigger ? `Target to ${signed(p.trail_target_to)} at ${signed(p.trail_target_trigger)}` : null,
+    side("SL", p.trail_sl_steps, p.trail_sl_trigger, p.trail_sl_to),
+    side("Target", p.trail_target_steps, p.trail_target_trigger, p.trail_target_to),
   ].filter(Boolean);
   return parts.length ? parts.join("; ") : "Off";
 }
 
-export function TrailingFields({ value, onChange }: { value: TrailingValues; onChange: (v: TrailingValues) => void }) {
-  const field = (key: keyof TrailingValues, label: string, placeholder: string) => (
-    <div className="flex-1">
-      <label htmlFor={`trail-${key}`} className="block mb-1 text-xs font-medium text-slate-600">{label}</label>
-      <input
-        id={`trail-${key}`}
-        type="number"
-        value={value[key]}
-        placeholder={placeholder}
-        onChange={(e) => onChange({ ...value, [key]: e.target.value })}
-        className={INPUT}
-      />
+function Ladder({
+  name, what, rows, examples, onChange,
+}: {
+  name: "sl" | "target";
+  what: string;
+  rows: TrailStepValue[];
+  examples: [string, string][];
+  onChange: (rows: TrailStepValue[]) => void;
+}) {
+  const set = (i: number, patch: Partial<TrailStepValue>) =>
+    onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  return (
+    <div className="mt-3">
+      {rows.map((r, i) => {
+        const [egTrigger, egTo] = examples[Math.min(i, examples.length - 1)];
+        return (
+          <div key={i} className="flex flex-col md:flex-row md:items-end gap-4 mb-2">
+            <div className="flex-1">
+              <label htmlFor={`trail-${name}-${i}-trigger`} className="block mb-1 text-xs font-medium text-slate-600">
+                {i === 0 ? "When price is ahead by" : "Then, when ahead by"}
+              </label>
+              <input id={`trail-${name}-${i}-trigger`} type="number" value={r.trigger} placeholder={`e.g. ${egTrigger}`}
+                onChange={(e) => set(i, { trigger: e.target.value })} className={INPUT} />
+            </div>
+            <div className="flex-1">
+              <label htmlFor={`trail-${name}-${i}-to`} className="block mb-1 text-xs font-medium text-slate-600">
+                move {what} to entry +
+              </label>
+              <input id={`trail-${name}-${i}-to`} type="number" value={r.to} placeholder={`e.g. ${egTo}`}
+                onChange={(e) => set(i, { to: e.target.value })} className={INPUT} />
+            </div>
+            <button type="button" aria-label={`Remove ${what} step ${i + 1}`}
+              onClick={() => onChange(rows.length > 1 ? rows.filter((_, j) => j !== i) : [EMPTY_STEP])}
+              className="px-3 py-2 text-sm text-slate-500 border border-slate-300 rounded-md hover:bg-slate-50">
+              Remove
+            </button>
+          </div>
+        );
+      })}
+      <button type="button" onClick={() => onChange([...rows, EMPTY_STEP])}
+        className="text-sm font-medium text-cyan-700 hover:text-cyan-900">
+        + Add {what} step
+      </button>
     </div>
   );
+}
+
+export function TrailingFields({ value, onChange }: { value: TrailingValues; onChange: (v: TrailingValues) => void }) {
   return (
     <div className="mb-4 p-4 rounded-lg border border-slate-200">
-      <div className="mb-2 text-sm font-medium text-slate-700">Trailing (optional, points from entry)</div>
-      <div className="flex flex-col md:flex-row gap-4">
-        {field("slTrigger", "When price is ahead by", "e.g. 50")}
-        {field("slTo", "move Stop Loss to entry +", "e.g. 2")}
-      </div>
-      <div className="flex flex-col md:flex-row gap-4 mt-3">
-        {field("targetTrigger", "When price is ahead by", "e.g. 95")}
-        {field("targetTo", "move Target to entry +", "e.g. 110")}
-      </div>
-      <p className="mt-2 text-xs text-slate-500">
-        Leave a row empty to turn it off. Each rule moves its level once: the stop only ever tightens and the target only moves farther out. With Target off, the target rule sets one.
+      <div className="text-sm font-medium text-slate-700">Trailing (optional, points from entry)</div>
+      <Ladder name="sl" what="Stop Loss" rows={value.sl} examples={[["50", "2"], ["75", "25"]]}
+        onChange={(sl) => onChange({ ...value, sl })} />
+      <div className="mt-4 border-t border-slate-100" />
+      <Ladder name="target" what="Target" rows={value.target} examples={[["95", "110"], ["115", "125"]]}
+        onChange={(target) => onChange({ ...value, target })} />
+      <p className="mt-3 text-xs text-slate-500">
+        Steps fire in order as price moves your way, each once. Each step needs a higher trigger and a higher level
+        than the one before. The stop only ever tightens and the target only moves farther out; with Target off, the
+        first target step sets one. Leave a row empty to turn it off.
       </p>
     </div>
   );
+}
+
+// ---------------------------------------------------------------- charges setting (shared by both pages)
+
+export interface ChargesValues {
+  mode: "flat" | "futures";
+  flatPerLot: string;   // rupees per lot per round trip (buy + sell)
+  slippage: string;     // points against us on every market or stop fill
+}
+
+export const DEFAULT_CHARGES: ChargesValues = { mode: "flat", flatPerLot: "80", slippage: "1" };
+const CHARGES_KEY = "algo.charges.v1";
+
+/** The charges setting, kept in this browser so both backtest pages use the same one. */
+export function useCharges(): [ChargesValues, (v: ChargesValues) => void] {
+  const [value, setValue] = useState<ChargesValues>(DEFAULT_CHARGES);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(CHARGES_KEY);
+      if (saved) setValue({ ...DEFAULT_CHARGES, ...JSON.parse(saved) });
+    } catch {
+      /* keep the default */
+    }
+  }, []);
+  const save = (v: ChargesValues) => {
+    setValue(v);
+    try {
+      window.localStorage.setItem(CHARGES_KEY, JSON.stringify(v));
+    } catch {
+      /* private mode: the setting lasts for this page only */
+    }
+  };
+  return [value, save];
+}
+
+export function chargesRequest(v: ChargesValues) {
+  const num = (s: string, fallback: number) => (s.trim() === "" || Number.isNaN(Number(s)) ? fallback : Number(s));
+  return {
+    include_costs: true,
+    charges: v.mode,
+    // A blank box means the default, never zero.
+    flat_charges_per_lot: num(v.flatPerLot, Number(DEFAULT_CHARGES.flatPerLot)),
+    slippage_points: num(v.slippage, Number(DEFAULT_CHARGES.slippage)),
+  };
+}
+
+export function ChargesFields({ value, onChange }: { value: ChargesValues; onChange: (v: ChargesValues) => void }) {
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="mb-2 text-sm font-medium text-slate-700">Charges (saved in this browser, used by both backtests)</div>
+      <div className="flex flex-col gap-2 text-sm text-slate-700">
+        <label className="flex items-center gap-2">
+          <input type="radio" name="charges-mode" checked={value.mode === "flat"}
+            onChange={() => onChange({ ...value, mode: "flat" })} />
+          Flat
+          <input type="number" min="0" aria-label="Flat charges in rupees per lot" value={value.flatPerLot}
+            onChange={(e) => onChange({ ...value, mode: "flat", flatPerLot: e.target.value })}
+            className="w-24 px-2 py-1 border rounded-md border-slate-300" />
+          rupees per lot, for the buy and the sell together
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="radio" name="charges-mode" checked={value.mode === "futures"}
+            onChange={() => onChange({ ...value, mode: "futures" })} />
+          NIFTY futures rates (brokerage, STT, exchange, SEBI, stamp duty, GST, as in force on each date)
+        </label>
+        <label className="flex items-center gap-2 mt-1">
+          Slippage
+          <input type="number" min="0" step="0.5" aria-label="Slippage in points per fill" value={value.slippage}
+            onChange={(e) => onChange({ ...value, slippage: e.target.value })}
+            className="w-20 px-2 py-1 border rounded-md border-slate-300" />
+          points against you on each entry, stop and time exit (targets fill exactly)
+        </label>
+      </div>
+    </div>
+  );
+}
+
+export interface ChargesParams {
+  include_costs?: boolean;
+  charges?: "flat" | "futures";
+  flat_charges_per_lot?: number;
+  slippage_points?: number;
+}
+
+/** "Flat ₹80 per lot (buy + sell), slippage 1 point", for the parameters line. */
+export function chargesLabel(p: ChargesParams): string {
+  const slip = `slippage ${p.slippage_points ?? 1} point${(p.slippage_points ?? 1) === 1 ? "" : "s"}`;
+  if (p.include_costs === false) return `None, ${slip}`;
+  if (p.charges === "flat") return `Flat ₹${p.flat_charges_per_lot} per lot (buy + sell), ${slip}`;
+  return `NIFTY futures rates by date, ${slip}`;
 }
 
 // ---------------------------------------------------------------- gross / charges / net
@@ -92,7 +229,20 @@ const rupees = (n: number) =>
   `${n < 0 ? "−" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const tone = (n: number) => (n > 0 ? "text-green-600" : n < 0 ? "text-red-600" : "text-slate-900");
 
-export function CostSummary({ summary }: { summary: CostFigures }) {
+function chargesNote(p?: ChargesParams): string {
+  const slip = p?.slippage_points ?? 1;
+  const slipText = slip
+    ? ` Fills also carry ${slip} point${slip === 1 ? "" : "s"} of slippage on each entry, stop and time exit (in gross P&L).`
+    : "";
+  if (p?.include_costs === false) return `No charges are deducted.${slipText}`;
+  if (p?.charges === "flat") {
+    return `Every P&L on this page is net of a flat ₹${p.flat_charges_per_lot} per lot for each buy-and-sell round trip.${slipText}`;
+  }
+  return "Every P&L on this page is net: brokerage, STT, exchange, SEBI, stamp duty and GST for NIFTY futures are " +
+    `deducted from each trade, at the rates in force on its date.${slipText}`;
+}
+
+export function CostSummary({ summary, params }: { summary: CostFigures; params?: ChargesParams }) {
   if (summary.gross_profit_loss == null || summary.total_costs == null) return null;
   return (
     <div className="mb-6 p-4 bg-slate-50 rounded-lg">
@@ -110,10 +260,7 @@ export function CostSummary({ summary }: { summary: CostFigures }) {
           <div className={`text-lg font-medium ${tone(summary.total_profit_loss)}`}>{rupees(summary.total_profit_loss)}</div>
         </div>
       </div>
-      <p className="mt-2 text-xs text-slate-500">
-        Every P&L on this page is net: brokerage, STT, exchange, SEBI, stamp duty and GST are already deducted
-        from each trade, at the rates in force on its date, plus 1 point of slippage per market fill.
-      </p>
+      <p className="mt-2 text-xs text-slate-500">{chargesNote(params)}</p>
     </div>
   );
 }

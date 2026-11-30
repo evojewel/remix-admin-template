@@ -3,7 +3,8 @@ import type { MetaFunction } from "@remix-run/node";
 import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel, trailingRequest, type TrailingValues,
+  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel,
+  trailingRequest, useCharges, type ChargesParams, type TrailingParams, type TrailingValues,
 } from "~/app/components/backtest/insights";
 
 // Local API URL handling (mirrors other routes)
@@ -59,7 +60,7 @@ interface Algo2Summary {
   total_costs?: number;
 }
 
-interface Algo2Params {
+interface Algo2Params extends TrailingParams, ChargesParams {
   start_date: string;
   end_date?: string;
   instrument: number;
@@ -68,10 +69,6 @@ interface Algo2Params {
   min_move: number;
   exchange: string;
   y_time: string; // Square-off
-  trail_sl_trigger?: number | null;
-  trail_sl_to?: number | null;
-  trail_target_trigger?: number | null;
-  trail_target_to?: number | null;
 }
 
 interface Algo2Response {
@@ -91,6 +88,7 @@ export default function BacktestFiveMin() {
   const [minMove, setMinMove] = useState(30);
   const [exchange, setExchange] = useState("NFO");
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
+  const [charges, setCharges] = useCharges();
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Symbol search
@@ -164,6 +162,7 @@ export default function BacktestFiveMin() {
           exchange,
           y_time: yTime,
           ...trailingRequest(trailing),
+          ...chargesRequest(charges),
         } as Algo2Params),
       });
       if (!res.ok) {
@@ -322,6 +321,7 @@ export default function BacktestFiveMin() {
         <p className="-mt-2 mb-4 text-xs text-slate-500">
           Trailing applies to both legs. A stop moved by trailing ends the day without reversing; only the original stop reverses.
         </p>
+        <ChargesFields value={charges} onChange={setCharges} />
 
         <div className="flex mt-6">
           <Button type="button" onClick={runBacktest} disabled={isLoading || !startDate} className="w-full">
@@ -367,6 +367,10 @@ export default function BacktestFiveMin() {
                   <span className="text-sm text-slate-500">Trailing:</span>
                   <span className="ml-2 font-medium text-slate-900">{trailingLabel(response.parameters)}</span>
                 </div>
+                <div>
+                  <span className="text-sm text-slate-500">Charges:</span>
+                  <span className="ml-2 font-medium text-slate-900">{chargesLabel(response.parameters)}</span>
+                </div>
               </div>
             </div>
 
@@ -393,7 +397,7 @@ export default function BacktestFiveMin() {
               </div>
             </div>
 
-            <CostSummary summary={response.summary} />
+            <CostSummary summary={response.summary} params={response.parameters} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (

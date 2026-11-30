@@ -5,7 +5,8 @@ import { Button } from "~/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel, trailingRequest, type TrailingValues,
+  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel,
+  trailingRequest, useCharges, type ChargesParams, type TrailingParams, type TrailingValues,
 } from "~/app/components/backtest/insights";
 
 export const meta: MetaFunction = () => {
@@ -45,7 +46,7 @@ interface BacktestSummary {
   total_costs?: number;
 }
 
-interface BacktestParameters {
+interface BacktestParameters extends TrailingParams, ChargesParams {
   x_time: string;
   y_time: string;
   entry_time: string;
@@ -57,10 +58,6 @@ interface BacktestParameters {
   instrument: number;
   start_date: string;
   end_date: string;
-  trail_sl_trigger?: number | null;
-  trail_sl_to?: number | null;
-  trail_target_trigger?: number | null;
-  trail_target_to?: number | null;
 }
 
 interface BacktestResult {
@@ -106,6 +103,7 @@ export default function BacktestStrategy() {
   const [target, setTarget] = useState(100);
   const [lotSize, setLotSize] = useState(1);
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
+  const [charges, setCharges] = useCharges();
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
@@ -223,6 +221,7 @@ export default function BacktestStrategy() {
           target,
           lot_size: lotSize,
           ...trailingRequest(trailing),
+          ...chargesRequest(charges),
         }),
       });
 
@@ -488,6 +487,7 @@ export default function BacktestStrategy() {
         </div>
 
         <TrailingFields value={trailing} onChange={setTrailing} />
+        <ChargesFields value={charges} onChange={setCharges} />
 
         <div className="flex mt-6">
           <Button
@@ -570,6 +570,10 @@ export default function BacktestStrategy() {
                       {trailingLabel(backtestResults.parameters)}
                     </span>
                   </div>
+                  <div>
+                    <span className="text-sm text-slate-500">Charges:</span>
+                    <span className="ml-2 font-medium text-slate-900">{chargesLabel(backtestResults.parameters)}</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -602,7 +606,7 @@ export default function BacktestStrategy() {
               </div>
             </div>
 
-            <CostSummary summary={backtestResults.summary} />
+            <CostSummary summary={backtestResults.summary} params={backtestResults.parameters} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (
