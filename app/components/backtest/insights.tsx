@@ -288,6 +288,68 @@ export function chargesLabel(p: ChargesParams): string {
   return `NIFTY futures rates by date, ${slip}`;
 }
 
+// ---------------------------------------------------------------- when to trade
+
+export const TRADE_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"] as const;
+export type TradeDay = (typeof TRADE_DAYS)[number];
+
+export interface EntryLimits {
+  noTradesFrom: string; // "HH:MM"; empty = until square-off
+  days: TradeDay[];
+}
+
+export function entryLimitsRequest(v: EntryLimits) {
+  return {
+    entry_restriction_time: v.noTradesFrom || null,
+    // Every day ticked = no filter. None ticked is sent as [] and the API asks for at least one.
+    trade_days: v.days.length === TRADE_DAYS.length ? null : TRADE_DAYS.filter((d) => v.days.includes(d)),
+  };
+}
+
+export function EntryLimitsFields({ value, onChange, note }: {
+  value: EntryLimits;
+  onChange: (v: EntryLimits) => void;
+  note: string;
+}) {
+  const toggle = (d: TradeDay) =>
+    onChange({ ...value, days: value.days.includes(d) ? value.days.filter((x) => x !== d) : [...value.days, d] });
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="mb-2 text-sm font-medium text-slate-700">When to trade</div>
+      <div className="flex flex-col gap-2 text-sm text-slate-700">
+        <label className="flex flex-wrap items-center gap-2">
+          No new trades from
+          <input type="time" aria-label="No new trades from" value={value.noTradesFrom}
+            onChange={(e) => onChange({ ...value, noTradesFrom: e.target.value })}
+            className="px-2 py-1 border rounded-md border-slate-300" />
+          <span className="text-xs text-slate-500">{note}</span>
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          Trade only on
+          {TRADE_DAYS.map((d) => (
+            <label key={d} className="flex items-center gap-1">
+              <input type="checkbox" checked={value.days.includes(d)} onChange={() => toggle(d)} />
+              {d}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface EntryLimitsParams {
+  entry_restriction_time?: string | null;
+  trade_days?: string[] | null;
+}
+
+/** "From 13:00 · Mon, Tue only", for the parameters line. */
+export function entryLimitsLabel(p: EntryLimitsParams, squareOff: string): string {
+  const cutoff = p.entry_restriction_time ? `No new trades from ${p.entry_restriction_time}` : `New trades until ${squareOff}`;
+  const days = p.trade_days && p.trade_days.length < TRADE_DAYS.length ? `${p.trade_days.join(", ")} only` : "every weekday";
+  return `${cutoff}, ${days}`;
+}
+
 // ---------------------------------------------------------------- gross / charges / net
 
 export interface CostFigures {

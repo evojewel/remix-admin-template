@@ -3,8 +3,9 @@ import type { MetaFunction } from "@remix-run/node";
 import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel,
-  trailingRequest, useCharges, type ChargesParams, type TrailingParams, type TrailingValues,
+  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
+  entryLimitsRequest, NO_TRAILING, Tabs, TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, useCharges,
+  type ChargesParams, type EntryLimits, type EntryLimitsParams, type TrailingParams, type TrailingValues,
 } from "~/app/components/backtest/insights";
 
 // Local API URL handling (mirrors other routes)
@@ -60,7 +61,7 @@ interface Algo2Summary {
   total_costs?: number;
 }
 
-interface Algo2Params extends TrailingParams, ChargesParams {
+interface Algo2Params extends TrailingParams, ChargesParams, EntryLimitsParams {
   start_date: string;
   end_date?: string;
   instrument: number;
@@ -89,6 +90,7 @@ export default function BacktestFiveMin() {
   const [exchange, setExchange] = useState("NFO");
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
   const [charges, setCharges] = useCharges();
+  const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "15:00", days: [...TRADE_DAYS] });
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Symbol search
@@ -163,6 +165,7 @@ export default function BacktestFiveMin() {
           y_time: yTime,
           ...trailingRequest(trailing),
           ...chargesRequest(charges),
+          ...entryLimitsRequest(entryLimits),
         } as Algo2Params),
       });
       if (!res.ok) {
@@ -317,6 +320,8 @@ export default function BacktestFiveMin() {
           </div>
         </div>
 
+        <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
+          note="For the first entry. Empty = until square-off. A reversal after the SL still happens after this time." />
         <TrailingFields value={trailing} onChange={setTrailing} />
         <p className="-mt-2 mb-4 text-xs text-slate-500">
           Trailing applies to both legs. A stop moved by trailing ends the day without reversing; only the original stop reverses.
@@ -354,6 +359,12 @@ export default function BacktestFiveMin() {
                 <div>
                   <span className="text-sm text-slate-500">Square-off Time:</span>
                   <span className="ml-2 font-medium text-slate-900">{response.parameters.y_time}</span>
+                </div>
+                <div>
+                  <span className="text-sm text-slate-500">When:</span>
+                  <span className="ml-2 font-medium text-slate-900">
+                    {entryLimitsLabel(response.parameters, response.parameters.y_time)}
+                  </span>
                 </div>
                 <div>
                   <span className="text-sm text-slate-500">Min Move:</span>

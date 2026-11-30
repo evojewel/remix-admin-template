@@ -5,8 +5,9 @@ import { Button } from "~/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TargetsFields, targetsLabel,
-  targetsRequest, TrailingFields, trailingLabel, trailingRequest, useCharges, type ChargesParams,
+  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
+  entryLimitsRequest, NO_TRAILING, Tabs, TargetsFields, targetsLabel, TRADE_DAYS, targetsRequest, TrailingFields,
+  trailingLabel, trailingRequest, useCharges, type ChargesParams, type EntryLimits, type EntryLimitsParams,
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
 } from "~/app/components/backtest/insights";
 
@@ -47,7 +48,7 @@ interface BacktestSummary {
   total_costs?: number;
 }
 
-interface BacktestParameters extends TrailingParams, ChargesParams {
+interface BacktestParameters extends TrailingParams, ChargesParams, EntryLimitsParams {
   targets?: PartialTargetParam[] | null;
   x_time: string;
   y_time: string;
@@ -113,6 +114,7 @@ export default function BacktestStrategy() {
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
   const [charges, setCharges] = useCharges();
   const [targets, setTargets] = useState<TargetRow[]>([]);
+  const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "", days: [...TRADE_DAYS] });
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
@@ -232,6 +234,7 @@ export default function BacktestStrategy() {
           ...trailingRequest(trailing),
           ...chargesRequest(charges),
           ...targetsRequest(targets),
+          ...entryLimitsRequest(entryLimits),
         }),
       });
 
@@ -496,6 +499,8 @@ export default function BacktestStrategy() {
           </div>
         </div>
 
+        <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
+          note="Empty = until Y time. A trade already open still runs to its SL, target or Y time." />
         <TargetsFields rows={targets} onChange={setTargets} />
         <TrailingFields value={trailing} onChange={setTrailing} />
         <ChargesFields value={charges} onChange={setCharges} />
@@ -554,6 +559,12 @@ export default function BacktestStrategy() {
                   <div>
                     <span className="text-sm text-slate-500">Entry Time:</span>
                     <span className="ml-2 font-medium text-slate-900">{backtestResults.parameters.entry_time}</span>
+                  </div>
+                  <div>
+                    <span className="text-sm text-slate-500">When:</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {entryLimitsLabel(backtestResults.parameters, backtestResults.parameters.y_time)}
+                    </span>
                   </div>
                   <div>
                     <span className="text-sm text-slate-500">Stop Loss:</span>
