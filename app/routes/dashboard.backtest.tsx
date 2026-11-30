@@ -5,8 +5,9 @@ import { Button } from "~/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TrailingFields, trailingLabel,
-  trailingRequest, useCharges, type ChargesParams, type TrailingParams, type TrailingValues,
+  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, NO_TRAILING, Tabs, TargetsFields, targetsLabel,
+  targetsRequest, TrailingFields, trailingLabel, trailingRequest, useCharges, type ChargesParams,
+  type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
 } from "~/app/components/backtest/insights";
 
 export const meta: MetaFunction = () => {
@@ -47,6 +48,7 @@ interface BacktestSummary {
 }
 
 interface BacktestParameters extends TrailingParams, ChargesParams {
+  targets?: PartialTargetParam[] | null;
   x_time: string;
   y_time: string;
   entry_time: string;
@@ -80,7 +82,13 @@ interface BacktestResult {
   stop_loss_hit: boolean;
   target_hit: boolean;
   trailing_stop_hit?: boolean;
+  // One entry per tranche when the position was booked at several targets
+  exits?: { label: string; lots: number; exit_price: number; exit_time: string; exit_reason: string }[];
 }
+
+const EXIT_REASON: Record<string, string> = {
+  target: "target", stop: "SL", trailing_stop: "trailed SL", time: "square-off", data_end: "data end",
+};
 
 interface BacktestResponse {
   summary: BacktestSummary;
@@ -104,6 +112,7 @@ export default function BacktestStrategy() {
   const [lotSize, setLotSize] = useState(1);
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
   const [charges, setCharges] = useCharges();
+  const [targets, setTargets] = useState<TargetRow[]>([]);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
@@ -222,6 +231,7 @@ export default function BacktestStrategy() {
           lot_size: lotSize,
           ...trailingRequest(trailing),
           ...chargesRequest(charges),
+          ...targetsRequest(targets),
         }),
       });
 
@@ -486,6 +496,7 @@ export default function BacktestStrategy() {
           </div>
         </div>
 
+        <TargetsFields rows={targets} onChange={setTargets} />
         <TrailingFields value={trailing} onChange={setTrailing} />
         <ChargesFields value={charges} onChange={setCharges} />
 
@@ -553,7 +564,8 @@ export default function BacktestStrategy() {
                   <div>
                     <span className="text-sm text-slate-500">Target:</span>
                     <span className="ml-2 font-medium text-slate-900">
-                      {backtestResults.parameters.target ? `${backtestResults.parameters.target} points` : "Off"}
+                      {targetsLabel(backtestResults.parameters.targets) ??
+                        (backtestResults.parameters.target ? `${backtestResults.parameters.target} points` : "Off")}
                     </span>
                   </div>
                   <div>
@@ -648,7 +660,18 @@ export default function BacktestStrategy() {
                           </span>
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.entry_price.toFixed(2)}</td>
-                        <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.exit_price.toFixed(2)}</td>
+                        <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">
+                          {result.exits && result.exits.length > 1
+                            ? result.exits.map((e) => (
+                                <div key={e.label}>
+                                  {e.label}: {e.lots} lot{e.lots === 1 ? "" : "s"} @ {e.exit_price.toFixed(2)}{" "}
+                                  <span className="text-xs text-slate-500">
+                                    ({EXIT_REASON[e.exit_reason] ?? e.exit_reason}, {new Date(e.exit_time).toLocaleTimeString()})
+                                  </span>
+                                </div>
+                              ))
+                            : result.exit_price.toFixed(2)}
+                        </td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.entry_time ? new Date(result.entry_time).toLocaleTimeString() : "—"}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.exit_time ? new Date(result.exit_time).toLocaleTimeString() : "—"}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.gross_profit_loss?.toFixed(2) ?? "—"}</td>

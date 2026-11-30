@@ -128,6 +128,76 @@ export function TrailingFields({ value, onChange }: { value: TrailingValues; onC
   );
 }
 
+// ---------------------------------------------------------------- partial booking (ORB): several targets
+
+export interface TargetRow {
+  points: string;
+  percent: string;
+}
+
+/** Request field: the rows with points; an empty list means the single Target is used. */
+export function targetsRequest(rows: TargetRow[]) {
+  const num = (s: string) => (s.trim() === "" ? null : Number(s));
+  return { targets: rows.filter((r) => r.points.trim() !== "").map((r) => ({ points: num(r.points), percent: num(r.percent) })) };
+}
+
+export interface PartialTargetParam {
+  points?: number | null;
+  percent?: number | null;
+}
+
+/** "T1 +50 (50%), T2 +100 (50%)", or null when the single Target was used. */
+export function targetsLabel(targets?: PartialTargetParam[] | null): string | null {
+  const list = (targets ?? []).filter((t) => t.points);
+  return list.length ? list.map((t, i) => `T${i + 1} +${t.points} (${t.percent ?? "?"}%)`).join(", ") : null;
+}
+
+export function TargetsFields({ rows, onChange }: { rows: TargetRow[]; onChange: (rows: TargetRow[]) => void }) {
+  const set = (i: number, patch: Partial<TargetRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const examples: [string, string][] = [["50", "50"], ["100", "50"], ["150", "25"]];
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="text-sm font-medium text-slate-700">Several targets (optional, book part of the position at each)</div>
+      {rows.map((r, i) => {
+        const [egPoints, egPercent] = examples[Math.min(i, examples.length - 1)];
+        return (
+          <div key={i} className="flex flex-col md:flex-row md:items-end gap-4 mt-3">
+            <div className="flex-1">
+              <label htmlFor={`target-${i}-points`} className="block mb-1 text-xs font-medium text-slate-600">
+                Target {i + 1}: points from entry
+              </label>
+              <input id={`target-${i}-points`} type="number" value={r.points} placeholder={`e.g. ${egPoints}`}
+                onChange={(e) => set(i, { points: e.target.value })} className={INPUT} />
+            </div>
+            <div className="flex-1">
+              <label htmlFor={`target-${i}-percent`} className="block mb-1 text-xs font-medium text-slate-600">
+                book this % of the lots
+              </label>
+              <input id={`target-${i}-percent`} type="number" value={r.percent} placeholder={`e.g. ${egPercent}`}
+                onChange={(e) => set(i, { percent: e.target.value })} className={INPUT} />
+            </div>
+            <button type="button" aria-label={`Remove target ${i + 1}`} onClick={() => onChange(rows.filter((_, j) => j !== i))}
+              className="px-3 py-2 text-sm text-slate-500 border border-slate-300 rounded-md hover:bg-slate-50">
+              Remove
+            </button>
+          </div>
+        );
+      })}
+      <button type="button" onClick={() => onChange([...rows, { points: "", percent: "" }])}
+        className="mt-3 text-sm font-medium text-cyan-700 hover:text-cyan-900">
+        + Add target
+      </button>
+      {rows.length > 0 && (
+        <p className="mt-3 text-xs text-slate-500">
+          These replace the Target above. The shares are of your lots and must add up to 100%. Lots are split in whole
+          lots, so with 1 lot everything books at one target (the result shows a warning). The Stop Loss and its trailing
+          steps apply to the lots still open; Target trailing steps can't be used with several targets.
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- charges setting (shared by both pages)
 
 export interface ChargesValues {
