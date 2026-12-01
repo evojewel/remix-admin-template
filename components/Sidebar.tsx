@@ -11,6 +11,7 @@ const navigation = [
   { name: "Historical", href: "/dashboard/historical" },
   { name: "Backtest", href: "/dashboard/backtest" },
   { name: "Algo 2 Backtest", href: "/dashboard/backtest-5min" },
+  { name: "Paper Trading", href: "/dashboard/paper" },
   { name: "API Token", href: "/dashboard/token" },
 ]
 
