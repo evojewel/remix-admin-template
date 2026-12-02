@@ -7,8 +7,8 @@ import Logo from "~/components/Logo";
 import { getSupabaseClient } from "~/utils/getSupabaseClient";
 
 export const loader: LoaderFunction = () => {
-  // Redirect to the breakout strategy page
-  return redirect("/dashboard/breakout");
+  // Paper trading is the live page; the old Breakout page was a placeholder.
+  return redirect("/dashboard/paper");
 };
 
 export const meta: MetaFunction = () => {

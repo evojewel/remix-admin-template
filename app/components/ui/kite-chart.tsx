@@ -52,6 +52,8 @@ interface KiteChartProps {
   /** Strategy levels to draw as horizontal lines (e.g. opening-range high/low). */
   highestHigh?: number | null;
   lowestLow?: number | null;
+  /** Chart this instrument and draw the levels on it, instead of the current NIFTY future. */
+  strategyInstrument?: { token: number; label: string };
 }
 
 const FALLBACK: Instrument = { token: 256265, label: "NIFTY 50 (index)" };
@@ -67,7 +69,7 @@ function toChartTime(kiteDate: string): UTCTimestamp {
   return (Math.floor(Date.parse(kiteDate) / 1000) + IST_OFFSET_SECONDS) as UTCTimestamp;
 }
 
-export function KiteChart({ height = 400, highestHigh, lowestLow }: KiteChartProps) {
+export function KiteChart({ height = 400, highestHigh, lowestLow, strategyInstrument }: KiteChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -124,8 +126,12 @@ export function KiteChart({ height = 400, highestHigh, lowestLow }: KiteChartPro
     };
   }, []);
 
-  // Default instrument: the current NIFTY futures contract.
+  // Default instrument: the one the caller names, else the current NIFTY futures contract.
   useEffect(() => {
+    if (strategyInstrument) {
+      setInstrument({ ...strategyInstrument, isStrategyInstrument: true });
+      return;
+    }
     (async () => {
       try {
         const res = await fetch(`${getApiBaseUrl()}/nifty_futures`);

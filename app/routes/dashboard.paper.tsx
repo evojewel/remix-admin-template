@@ -5,8 +5,11 @@ import {
   TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, type EntryLimits, type PartialTargetParam,
   type TargetRow, type TradeDay, type TrailingValues, type TrailStepParam,
 } from "~/app/components/backtest/insights";
+import { KiteChart } from "~/app/components/ui/kite-chart";
 
 export const meta: MetaFunction = () => [{ title: "Paper Trading (ORB) | Admin Dashboard" }];
+
+const NIFTY_INDEX = { token: 256265, label: "NIFTY 50 (index)" };  // the signal instrument
 
 let API_URL = import.meta.env.VITE_API_BASE_URL ? import.meta.env.VITE_API_BASE_URL : "https://algo-api.evoqins.dev";
 
@@ -297,6 +300,9 @@ export default function PaperTrading() {
   // Days booked at several targets show T1, T2, ... on each row.
   const split = new Set((journal?.trades ?? []).filter((t) => t.label !== "T1").map((t) => `${t.algo_id}|${t.day}`));
 
+  // The chart draws one algo's range: the first running algo that has one today.
+  const ranged = algos.find((a) => a.active && a.today?.detail.high != null);
+
   return (
     <div className="container mx-auto p-4">
       <h1 className="text-2xl font-bold mb-2">Paper Trading (ORB, forward test)</h1>
@@ -445,6 +451,18 @@ export default function PaperTrading() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* NIFTY chart (moved here from the old Breakout page) */}
+      <div className="p-6 bg-white rounded-xl shadow-md mb-4">
+        <h2 className="text-lg font-medium text-slate-900 mb-1">NIFTY 50</h2>
+        <p className="mb-3 text-xs text-slate-500">
+          {ranged
+            ? `HH / LL lines: ${ranged.name}'s range today.`
+            : "Range lines appear once a running algo has recorded today's range."}
+        </p>
+        <KiteChart height={400} strategyInstrument={NIFTY_INDEX}
+          highestHigh={ranged?.today?.detail.high ?? null} lowestLow={ranged?.today?.detail.low ?? null} />
       </div>
 
       {/* Journal */}
