@@ -11,9 +11,12 @@ const INPUT =
 
 // ---------------------------------------------------------------- trailing inputs
 
+export type Basis = "nifty" | "premium";
+
 export interface TrailStepValue {
   trigger: string;
   to: string;
+  basis?: Basis;  // paper trading only: points on NIFTY (default) or on the option premium
 }
 
 export interface TrailingValues {
@@ -25,16 +28,19 @@ const EMPTY_STEP: TrailStepValue = { trigger: "", to: "" };
 export const NO_TRAILING: TrailingValues = { sl: [EMPTY_STEP], target: [EMPTY_STEP] };
 
 /** Request fields for the API: the steps of each ladder; a row with no trigger is off. */
-export function trailingRequest(v: TrailingValues) {
+export function trailingRequest(v: TrailingValues, withBasis = false) {
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
   const steps = (rows: TrailStepValue[]) =>
-    rows.filter((r) => r.trigger.trim() !== "").map((r) => ({ trigger: num(r.trigger), to: num(r.to) }));
+    rows.filter((r) => r.trigger.trim() !== "").map((r) => ({
+      trigger: num(r.trigger), to: num(r.to), ...(withBasis ? { basis: r.basis ?? "nifty" } : {}),
+    }));
   return { trail_sl_steps: steps(v.sl), trail_target_steps: steps(v.target) };
 }
 
 export interface TrailStepParam {
   trigger?: number | null;
   to?: number | null;
+  basis?: Basis | null;
 }
 
 export interface TrailingParams {
@@ -52,7 +58,9 @@ const signed = (n?: number | null) => (n == null ? "?" : n >= 0 ? `+${n}` : `${n
 export function trailingLabel(p: TrailingParams): string {
   const side = (name: string, steps?: TrailStepParam[] | null, trigger?: number | null, to?: number | null) => {
     const list = (steps ?? (trigger ? [{ trigger, to }] : [])).filter((s) => s.trigger);
-    return list.length ? `${name} ${list.map((s) => `to ${signed(s.to)} at ${signed(s.trigger)}`).join(", ")}` : null;
+    const step = (s: TrailStepParam) =>
+      s.basis === "premium" ? `to premium ${signed(s.to)} at premium ${signed(s.trigger)}` : `to ${signed(s.to)} at ${signed(s.trigger)}`;
+    return list.length ? `${name} ${list.map(step).join(", ")}` : null;
   };
   const parts = [
     side("SL", p.trail_sl_steps, p.trail_sl_trigger, p.trail_sl_to),
@@ -62,13 +70,14 @@ export function trailingLabel(p: TrailingParams): string {
 }
 
 function Ladder({
-  name, what, rows, examples, onChange,
+  name, what, rows, examples, onChange, withBasis = false,
 }: {
   name: "sl" | "target";
   what: string;
   rows: TrailStepValue[];
   examples: [string, string][];
   onChange: (rows: TrailStepValue[]) => void;
+  withBasis?: boolean;
 }) {
   const set = (i: number, patch: Partial<TrailStepValue>) =>
     onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -92,6 +101,18 @@ function Ladder({
               <input id={`trail-${name}-${i}-to`} type="number" value={r.to} placeholder={`e.g. ${egTo}`}
                 onChange={(e) => set(i, { to: e.target.value })} className={INPUT} />
             </div>
+            {withBasis && (
+              <div className="md:w-44">
+                <label htmlFor={`trail-${name}-${i}-basis`} className="block mb-1 text-xs font-medium text-slate-600">
+                  points on
+                </label>
+                <select id={`trail-${name}-${i}-basis`} value={r.basis ?? "nifty"} className={INPUT}
+                  onChange={(e) => set(i, { basis: e.target.value as Basis })}>
+                  <option value="nifty">NIFTY</option>
+                  <option value="premium">Option premium</option>
+                </select>
+              </div>
+            )}
             <button type="button" aria-label={`Remove ${what} step ${i + 1}`}
               onClick={() => onChange(rows.length > 1 ? rows.filter((_, j) => j !== i) : [EMPTY_STEP])}
               className="px-3 py-2 text-sm text-slate-500 border border-slate-300 rounded-md hover:bg-slate-50">
@@ -108,14 +129,16 @@ function Ladder({
   );
 }
 
-export function TrailingFields({ value, onChange }: { value: TrailingValues; onChange: (v: TrailingValues) => void }) {
+export function TrailingFields({ value, onChange, withBasis = false }: {
+  value: TrailingValues; onChange: (v: TrailingValues) => void; withBasis?: boolean;
+}) {
   return (
     <div className="mb-4 p-4 rounded-lg border border-slate-200">
       <div className="text-sm font-medium text-slate-700">Trailing (optional, points from entry)</div>
-      <Ladder name="sl" what="Stop Loss" rows={value.sl} examples={[["50", "2"], ["75", "25"]]}
+      <Ladder name="sl" what="Stop Loss" rows={value.sl} examples={[["50", "2"], ["75", "25"]]} withBasis={withBasis}
         onChange={(sl) => onChange({ ...value, sl })} />
       <div className="mt-4 border-t border-slate-100" />
-      <Ladder name="target" what="Target" rows={value.target} examples={[["95", "110"], ["105", "125"]]}
+      <Ladder name="target" what="Target" rows={value.target} examples={[["95", "110"], ["105", "125"]]} withBasis={withBasis}
         onChange={(target) => onChange({ ...value, target })} />
       <p className="mt-3 text-xs text-slate-500">
         Steps fire in order as price moves your way, each once. Each step needs a higher trigger and a higher level

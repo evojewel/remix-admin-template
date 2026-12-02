@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { MetaFunction } from "@remix-run/node";
 import {
   EntryLimitsFields, entryLimitsLabel, entryLimitsRequest, NO_TRAILING, TargetsFields, targetsLabel, targetsRequest,
-  TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, type EntryLimits, type PartialTargetParam,
+  TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, type Basis, type EntryLimits, type PartialTargetParam,
   type TargetRow, type TradeDay, type TrailingValues, type TrailStepParam,
 } from "~/app/components/backtest/insights";
 import { KiteChart } from "~/app/components/ui/kite-chart";
@@ -33,6 +33,8 @@ interface AlgoConfig {
   trade_days?: string[] | null;
   flat_charges_per_lot: number;
   expiry: "nearest" | "next";
+  sl_basis?: Basis;
+  target_basis?: Basis;
 }
 
 interface DayStatus {
@@ -77,6 +79,8 @@ interface PaperTrade {
   nifty_entry: number;
   nifty_stop?: number | null;
   nifty_target?: number | null;
+  premium_stop?: number | null;
+  premium_target?: number | null;
   entry_time?: string | null;
   entry_price?: number | null;
   entry_source?: string | null;
@@ -112,12 +116,14 @@ interface FormValues {
   limits: EntryLimits;
   chargesPerLot: string;
   expiry: "nearest" | "next";
+  slBasis: Basis;
+  targetBasis: Basis;
 }
 
 const NEW_FORM: FormValues = {
   name: "", xTime: "11:00", yTime: "14:30", entryTime: "09:15", stopLoss: "50", target: "100", lots: "1",
   targets: [], trailing: NO_TRAILING, limits: { noTradesFrom: "", days: [...TRADE_DAYS] }, chargesPerLot: "80",
-  expiry: "nearest",
+  expiry: "nearest", slBasis: "nifty", targetBasis: "nifty",
 };
 
 const str = (n?: number | null) => (n == null ? "" : String(n));
@@ -125,7 +131,8 @@ const str = (n?: number | null) => (n == null ? "" : String(n));
 function formFromAlgo(a: Algo): FormValues {
   const c = a.config;
   const steps = (s?: TrailStepParam[] | null) =>
-    s && s.length ? s.map((x) => ({ trigger: str(x.trigger), to: str(x.to) })) : [{ trigger: "", to: "" }];
+    s && s.length ? s.map((x) => ({ trigger: str(x.trigger), to: str(x.to), basis: x.basis ?? "nifty" }))
+      : [{ trigger: "", to: "" }];
   return {
     name: a.name, xTime: c.x_time, yTime: c.y_time, entryTime: c.entry_time, stopLoss: str(c.stop_loss),
     target: str(c.target), lots: String(c.lot_size),
@@ -136,6 +143,7 @@ function formFromAlgo(a: Algo): FormValues {
       days: (c.trade_days ?? [...TRADE_DAYS]).filter((d): d is TradeDay => (TRADE_DAYS as readonly string[]).includes(d)),
     },
     chargesPerLot: str(c.flat_charges_per_lot), expiry: c.expiry,
+    slBasis: c.sl_basis ?? "nifty", targetBasis: c.target_basis ?? "nifty",
   };
 }
 
@@ -144,16 +152,19 @@ function requestFromForm(f: FormValues) {
   return {
     name: f.name, x_time: f.xTime, y_time: f.yTime, entry_time: f.entryTime,
     stop_loss: num(f.stopLoss), target: num(f.target), lot_size: Number(f.lots) || 0,
-    ...targetsRequest(f.targets), ...trailingRequest(f.trailing), ...entryLimitsRequest(f.limits),
+    ...targetsRequest(f.targets), ...trailingRequest(f.trailing, true), ...entryLimitsRequest(f.limits),
     flat_charges_per_lot: num(f.chargesPerLot) ?? 80, expiry: f.expiry,
+    sl_basis: f.slBasis, target_basis: f.targetBasis,
   };
 }
 
 function settingsLabel(c: AlgoConfig): string {
-  const target = targetsLabel(c.targets) ?? (c.target ? `Target ${c.target}` : "no target");
+  const prem = (b?: Basis) => (b === "premium" ? " (premium)" : "");
+  const several = targetsLabel(c.targets);
+  const target = several ? several + prem(c.target_basis) : c.target ? `Target ${c.target}${prem(c.target_basis)}` : "no target";
   return [
     `Range 09:15-${c.x_time}`, `square-off ${c.y_time}`, c.entry_time !== "09:15" ? `no entries before ${c.entry_time}` : null,
-    c.stop_loss ? `SL ${c.stop_loss}` : "no SL", target, `${c.lot_size} lot${c.lot_size === 1 ? "" : "s"}`,
+    c.stop_loss ? `SL ${c.stop_loss}${prem(c.sl_basis)}` : "no SL", target, `${c.lot_size} lot${c.lot_size === 1 ? "" : "s"}`,
     `${c.expiry} expiry`, `₹${c.flat_charges_per_lot}/lot charges`,
   ].filter(Boolean).join(" · ");
 }
@@ -186,6 +197,7 @@ function toCsv(rows: PaperTrade[]): string {
     ["Expiry", (t) => t.expiry], ["Lots", (t) => t.lots], ["Lot size", (t) => t.lot_size], ["Quantity", (t) => t.quantity],
     ["NIFTY signal time", (t) => t.signal_time], ["NIFTY entry", (t) => t.nifty_entry],
     ["NIFTY SL", (t) => t.nifty_stop], ["NIFTY target", (t) => t.nifty_target],
+    ["Premium SL", (t) => t.premium_stop], ["Premium target", (t) => t.premium_target],
     ["Entry time", (t) => t.entry_time], ["Entry price", (t) => t.entry_price], ["Entry price source", (t) => t.entry_source],
     ["Exit type", (t) => t.exit_type], ["Exit time", (t) => t.exit_time], ["Exit price", (t) => t.exit_price],
     ["Exit price source", (t) => t.exit_source], ["NIFTY exit", (t) => t.nifty_exit],
@@ -424,24 +436,43 @@ export default function PaperTrading() {
                   <option value="next">Next expiry</option>
                 </select>
               </label>
-              <label className="text-sm font-medium text-slate-700">Stop Loss (NIFTY points, 0 = off)
-                <input type="number" className={INPUT} value={form.stopLoss} onChange={(e) => set({ stopLoss: e.target.value })} />
+              <label className="text-sm font-medium text-slate-700">Stop Loss (points, 0 = off)
+                <div className="flex gap-2">
+                  <input type="number" className={INPUT} value={form.stopLoss} onChange={(e) => set({ stopLoss: e.target.value })} />
+                  <select aria-label="Stop Loss points on" className={`${INPUT} w-44`} value={form.slBasis}
+                    onChange={(e) => set({ slBasis: e.target.value as Basis })}>
+                    <option value="nifty">on NIFTY</option>
+                    <option value="premium">on option premium</option>
+                  </select>
+                </div>
               </label>
-              <label className="text-sm font-medium text-slate-700">Target (NIFTY points, 0 = off)
-                <input type="number" className={INPUT} value={form.target} onChange={(e) => set({ target: e.target.value })} />
+              <label className="text-sm font-medium text-slate-700">Target, or T1/T2 below (points, 0 = off)
+                <div className="flex gap-2">
+                  <input type="number" className={INPUT} value={form.target} onChange={(e) => set({ target: e.target.value })} />
+                  <select aria-label="Target points on" className={`${INPUT} w-44`} value={form.targetBasis}
+                    onChange={(e) => set({ targetBasis: e.target.value as Basis })}>
+                    <option value="nifty">on NIFTY</option>
+                    <option value="premium">on option premium</option>
+                  </select>
+                </div>
               </label>
               <label className="text-sm font-medium text-slate-700">Charges (₹ per lot, buy + sell together)
                 <input type="number" min="0" className={INPUT} value={form.chargesPerLot} onChange={(e) => set({ chargesPerLot: e.target.value })} />
               </label>
             </div>
             <TargetsFields rows={form.targets} onChange={(targets) => set({ targets })} />
-            <TrailingFields value={form.trailing} onChange={(trailing) => set({ trailing })} />
+            <TrailingFields withBasis value={form.trailing} onChange={(trailing) => set({ trailing })} />
             <EntryLimitsFields value={form.limits} onChange={(limits) => set({ limits })}
               note="Empty = new trades until the square-off time. A trade already open runs to its SL, target or square-off." />
             <p className="mb-4 text-xs text-slate-500">
-              Stop loss, targets and trailing are in NIFTY points, the same as the backtest. The journal records the
-              option&apos;s own prices, so its P&amp;L is the option P&amp;L. A change applies from the next trading day if
-              this algo has already traded today.
+              Each level is in NIFTY points (as in the backtest) or in points on the option premium, measured from the
+              option&apos;s buy price: e.g. a premium trailing step &quot;at +20 move SL to +4&quot; moves the SL to the buy
+              price + 4 once the option is 20 up. A trailing step&apos;s trigger and new level are both on its series. A
+              premium SL fills at its level (at the minute&apos;s open if the option opened through it); a premium target at
+              its level. When levels are on different series and both are hit in the same minute, the SL counts. Premium
+              levels work only here: the backtest stays on NIFTY, because Kite has no minute data for expired options.
+              The journal records the option&apos;s own prices, so its P&amp;L is the option P&amp;L. A change applies from
+              the next trading day if this algo has already traded today.
             </p>
             <div className="flex gap-2">
               <button type="button" disabled={busy} className={`${BUTTON} border-cyan-600 bg-cyan-600 text-white hover:bg-cyan-700`} onClick={save}>
@@ -500,7 +531,7 @@ export default function PaperTrading() {
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-left text-slate-600">
               <tr>
-                {["Date", "Algo", "Option", "Qty", "Entry", "SL / Target (NIFTY)", "Exit", "P&L", "P&L %", "Charges", "Net P&L", "Remarks"].map((h) => (
+                {["Date", "Algo", "Option", "Qty", "Entry", "SL / Target", "Exit", "P&L", "P&L %", "Charges", "Net P&L", "Remarks"].map((h) => (
                   <th key={h} className="px-2 py-2 font-medium whitespace-nowrap">{h}</th>
                 ))}
               </tr>
@@ -524,7 +555,11 @@ export default function PaperTrading() {
                     <div className="text-slate-500">NIFTY {t.nifty_entry} ({t.side === "LONG" ? "up" : "down"}) at {hhmm(t.signal_time)}</div>
                     {t.entry_source && !t.entry_source.startsWith("live") && <div className="text-amber-700">{t.entry_source}</div>}
                   </td>
-                  <td className="px-2 py-2 whitespace-nowrap">{t.nifty_stop ?? "none"} / {t.nifty_target ?? "none"}</td>
+                  <td className="px-2 py-2 whitespace-nowrap">
+                    {t.premium_stop != null ? `₹${t.premium_stop} prem` : t.nifty_stop != null ? `${t.nifty_stop} NIFTY` : "none"}
+                    {" / "}
+                    {t.premium_target != null ? `₹${t.premium_target} prem` : t.nifty_target != null ? `${t.nifty_target} NIFTY` : "none"}
+                  </td>
                   <td className="px-2 py-2 whitespace-nowrap">
                     {t.status === "open" ? (
                       <span className="font-medium text-cyan-700">Open</span>
