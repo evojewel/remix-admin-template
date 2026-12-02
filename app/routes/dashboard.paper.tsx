@@ -34,7 +34,7 @@ interface AlgoConfig {
 
 interface DayStatus {
   status: string;
-  detail: { message?: string; high?: number; low?: number; nifty?: number; last_candle?: string; warnings?: string[] };
+  detail: { message?: string; high?: number; low?: number; high_time?: string; low_time?: string; nifty?: number; last_candle?: string; warnings?: string[] };
 }
 
 interface Algo {
@@ -378,7 +378,9 @@ export default function PaperTrading() {
                     {a.today.detail.message ? `: ${a.today.detail.message}` : ""}
                     {a.today.detail.high != null && (
                       <span className="text-slate-600">
-                        {" "}· range high {a.today.detail.high}, low {a.today.detail.low}
+                        {" "}· range high {a.today.detail.high}
+                        {a.today.detail.high_time && ` at ${a.today.detail.high_time}`}, low {a.today.detail.low}
+                        {a.today.detail.low_time && ` at ${a.today.detail.low_time}`}
                         {a.today.detail.nifty != null && ` · NIFTY ${a.today.detail.nifty} at ${a.today.detail.last_candle}`}
                       </span>
                     )}
