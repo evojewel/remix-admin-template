@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { MetaFunction } from "@remix-run/node";
 import {
   EntryLimitsFields, entryLimitsLabel, entryLimitsRequest, NO_TRAILING, TargetsFields, targetsLabel, targetsRequest,
-  TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, type Basis, type EntryLimits, type PartialTargetParam,
+  IndicatorFields, indicatorsFromParams, indicatorsLabel, indicatorsRequest, NO_INDICATORS, type IndicatorParams,
+  type IndicatorValues, TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, type Basis, type EntryLimits, type PartialTargetParam,
   type TargetRow, type TradeDay, type TrailingValues, type TrailStepParam,
 } from "~/app/components/backtest/insights";
 
@@ -32,6 +33,7 @@ interface AlgoConfig {
   expiry: "nearest" | "next";
   sl_basis?: Basis;
   target_basis?: Basis;
+  indicators?: IndicatorParams | null;
 }
 
 interface DayStatus {
@@ -115,12 +117,13 @@ interface FormValues {
   expiry: "nearest" | "next";
   slBasis: Basis;
   targetBasis: Basis;
+  indicators: IndicatorValues;
 }
 
 const NEW_FORM: FormValues = {
   name: "", xTime: "11:00", yTime: "14:30", entryTime: "09:15", stopLoss: "50", target: "100", lots: "1",
   targets: [], trailing: NO_TRAILING, limits: { noTradesFrom: "", days: [...TRADE_DAYS] }, chargesPerLot: "80",
-  expiry: "nearest", slBasis: "nifty", targetBasis: "nifty",
+  expiry: "nearest", slBasis: "nifty", targetBasis: "nifty", indicators: NO_INDICATORS,
 };
 
 const str = (n?: number | null) => (n == null ? "" : String(n));
@@ -141,6 +144,7 @@ function formFromAlgo(a: Algo): FormValues {
     },
     chargesPerLot: str(c.flat_charges_per_lot), expiry: c.expiry,
     slBasis: c.sl_basis ?? "nifty", targetBasis: c.target_basis ?? "nifty",
+    indicators: indicatorsFromParams(c.indicators),
   };
 }
 
@@ -151,7 +155,7 @@ function requestFromForm(f: FormValues) {
     stop_loss: num(f.stopLoss), target: num(f.target), lot_size: Number(f.lots) || 0,
     ...targetsRequest(f.targets), ...trailingRequest(f.trailing, true), ...entryLimitsRequest(f.limits),
     flat_charges_per_lot: num(f.chargesPerLot) ?? 80, expiry: f.expiry,
-    sl_basis: f.slBasis, target_basis: f.targetBasis,
+    sl_basis: f.slBasis, target_basis: f.targetBasis, ...indicatorsRequest(f.indicators),
   };
 }
 
@@ -380,6 +384,7 @@ export default function PaperTrading() {
             <div className="mt-2 text-xs text-slate-600">{settingsLabel(a.config)}</div>
             <div className="text-xs text-slate-600">
               Trailing: {trailingLabel(a.config)} · {entryLimitsLabel(a.config, a.config.y_time)}
+              {a.config.indicators ? ` · Indicators: ${indicatorsLabel(a.config.indicators)}` : ""}
             </div>
             {a.active && (
               <div className="mt-2 text-sm">
@@ -456,6 +461,7 @@ export default function PaperTrading() {
             </div>
             <TargetsFields rows={form.targets} onChange={(targets) => set({ targets })} />
             <TrailingFields withBasis value={form.trailing} onChange={(trailing) => set({ trailing })} />
+            <IndicatorFields value={form.indicators} onChange={(indicators) => set({ indicators })} />
             <EntryLimitsFields value={form.limits} onChange={(limits) => set({ limits })}
               note="Empty = new trades until the square-off time. A trade already open runs to its SL, target or square-off." />
             <p className="mb-4 text-xs text-slate-500">

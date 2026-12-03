@@ -6,9 +6,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~
 import { Label } from "~/components/ui/label";
 import {
   Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
-  entryLimitsRequest, NO_TRAILING, Tabs, TargetsFields, targetsLabel, TRADE_DAYS, targetsRequest, TrailingFields,
+  entryLimitsRequest, FilteredDays, IndicatorFields, indicatorsLabel, indicatorsRequest, NO_INDICATORS, NO_TRAILING, Tabs, TargetsFields, targetsLabel, TRADE_DAYS, targetsRequest, TrailingFields,
   trailingLabel, trailingRequest, useCharges, type ChargesParams, type EntryLimits, type EntryLimitsParams,
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
+  type FilteredDay, type IndicatorParams, type IndicatorValues,
 } from "~/app/components/backtest/insights";
 
 export const meta: MetaFunction = () => {
@@ -49,6 +50,7 @@ interface BacktestSummary {
 }
 
 interface BacktestParameters extends TrailingParams, ChargesParams, EntryLimitsParams {
+  indicators?: IndicatorParams | null;
   targets?: PartialTargetParam[] | null;
   x_time: string;
   y_time: string;
@@ -95,6 +97,7 @@ interface BacktestResponse {
   summary: BacktestSummary;
   parameters: BacktestParameters;
   results: BacktestResult[];
+  filtered?: FilteredDay[];
 }
 
 export default function BacktestStrategy() {
@@ -115,6 +118,7 @@ export default function BacktestStrategy() {
   const [charges, setCharges] = useCharges();
   const [targets, setTargets] = useState<TargetRow[]>([]);
   const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "", days: [...TRADE_DAYS] });
+  const [indicators, setIndicators] = useState<IndicatorValues>(NO_INDICATORS);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
@@ -235,6 +239,7 @@ export default function BacktestStrategy() {
           ...chargesRequest(charges),
           ...targetsRequest(targets),
           ...entryLimitsRequest(entryLimits),
+          ...indicatorsRequest(indicators),
         }),
       });
 
@@ -499,6 +504,7 @@ export default function BacktestStrategy() {
           </div>
         </div>
 
+        <IndicatorFields value={indicators} onChange={setIndicators} />
         <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
           note="Empty = until Y time. A trade already open still runs to its SL, target or Y time." />
         <TargetsFields rows={targets} onChange={setTargets} />
@@ -567,6 +573,10 @@ export default function BacktestStrategy() {
                     </span>
                   </div>
                   <div>
+                    <span className="text-sm text-slate-500">Indicators:</span>
+                    <span className="ml-2 font-medium text-slate-900">{indicatorsLabel(backtestResults.parameters.indicators)}</span>
+                  </div>
+                  <div>
                     <span className="text-sm text-slate-500">Stop Loss:</span>
                     <span className="ml-2 font-medium text-slate-900">
                       {backtestResults.parameters.stop_loss ? `${backtestResults.parameters.stop_loss} points` : "Off"}
@@ -630,6 +640,7 @@ export default function BacktestStrategy() {
             </div>
 
             <CostSummary summary={backtestResults.summary} params={backtestResults.parameters} />
+            <FilteredDays rows={backtestResults.filtered} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (

@@ -373,6 +373,128 @@ export function entryLimitsLabel(p: EntryLimitsParams, squareOff: string): strin
   return `${cutoff}, ${days}`;
 }
 
+// ---------------------------------------------------------------- indicator filters (shared by every algo)
+
+export interface IndicatorValues {
+  vwap: boolean;
+  emaCross: boolean;
+  emaSlope: boolean;
+  adx: boolean;
+  adxMin: string;
+}
+
+export const NO_INDICATORS: IndicatorValues = { vwap: false, emaCross: false, emaSlope: false, adx: false, adxMin: "20" };
+
+export interface IndicatorParams {
+  vwap?: boolean;
+  ema_cross?: boolean;
+  ema_slope?: boolean;
+  adx?: boolean;
+  adx_min?: number;
+  slope_candles?: number;
+}
+
+/** Request field: null when every condition is off. */
+export function indicatorsRequest(v: IndicatorValues): { indicators: IndicatorParams | null } {
+  const on = v.vwap || v.emaCross || v.emaSlope || v.adx;
+  return {
+    indicators: on
+      ? { vwap: v.vwap, ema_cross: v.emaCross, ema_slope: v.emaSlope, adx: v.adx, adx_min: Number(v.adxMin) || 0, slope_candles: 3 }
+      : null,
+  };
+}
+
+export function indicatorsFromParams(p?: IndicatorParams | null): IndicatorValues {
+  if (!p) return NO_INDICATORS;
+  return { vwap: !!p.vwap, emaCross: !!p.ema_cross, emaSlope: !!p.ema_slope, adx: !!p.adx, adxMin: String(p.adx_min ?? 20) };
+}
+
+/** "VWAP, EMA 20 vs 50, EMA 20 slope, ADX > 20", or "Off". */
+export function indicatorsLabel(p?: IndicatorParams | null): string {
+  if (!p) return "Off";
+  const parts = [p.vwap && "VWAP", p.ema_cross && "EMA 20 vs 50", p.ema_slope && "EMA 20 slope",
+    p.adx && `ADX > ${p.adx_min ?? 20}`].filter(Boolean);
+  return parts.length ? parts.join(", ") : "Off";
+}
+
+export function IndicatorFields({ value, onChange }: { value: IndicatorValues; onChange: (v: IndicatorValues) => void }) {
+  const box = (key: keyof Omit<IndicatorValues, "adxMin">, label: string) => (
+    <label className="flex items-start gap-2">
+      <input type="checkbox" className="mt-1" checked={value[key]} onChange={() => onChange({ ...value, [key]: !value[key] })} />
+      <span>{label}</span>
+    </label>
+  );
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="mb-2 text-sm font-medium text-slate-700">Indicator filters (optional, on the breakout)</div>
+      <div className="flex flex-col gap-2 text-sm text-slate-700">
+        {box("vwap", "VWAP: long only above VWAP, short only below")}
+        {box("emaCross", "EMA 20 vs EMA 50: long only with EMA 20 above EMA 50, short only below")}
+        {box("emaSlope", "EMA 20 slope: long only if EMA 20 is higher than 3 candles ago, short only if lower")}
+        <div className="flex flex-wrap items-center gap-2">
+          {box("adx", "ADX above")}
+          <input type="number" min="0" max="100" aria-label="ADX level" value={value.adxMin}
+            onChange={(e) => onChange({ ...value, adxMin: e.target.value })}
+            className="w-20 px-2 py-1 border rounded-md border-slate-300" />
+          <span className="text-xs text-slate-500">(ADX 14, either side)</span>
+        </div>
+      </div>
+      <p className="mt-3 text-xs text-slate-500">
+        On 1-minute NIFTY 50 candles, read from the last candle that closed before the breakout candle. If a ticked
+        condition fails, that breakout is not traded, and since only the first breakout counts, there is no trade that
+        day. VWAP needs volume, so it comes from the NIFTY futures contract; Kite has no minute data for expired futures,
+        so backtests have VWAP only from about early October 2026, and on dates without it the VWAP check is skipped.
+      </p>
+    </div>
+  );
+}
+
+export interface FilteredDay {
+  date: string;
+  time: string;
+  side: string;
+  failed: string;
+  values: { price?: number | null; ema20?: number | null; ema50?: number | null; adx?: number | null; vwap?: number | null };
+}
+
+/** The breakouts the indicator filters blocked, with the values they read. */
+export function FilteredDays({ rows }: { rows?: FilteredDay[] | null }) {
+  if (!rows || rows.length === 0) return null;
+  const n = (v?: number | null) => (v == null ? "n/a" : v.toFixed(2));
+  return (
+    <details className="mb-4 p-3 rounded-lg border border-amber-200 bg-amber-50 text-sm">
+      <summary className="cursor-pointer font-medium text-amber-900">
+        Indicator filters blocked {rows.length} breakout{rows.length === 1 ? "" : "s"} (no trade on those days)
+      </summary>
+      <div className="mt-2 overflow-x-auto">
+        <table className="min-w-full text-xs">
+          <thead>
+            <tr className="text-left text-slate-600">
+              {["Date", "Breakout", "Failed", "Price", "EMA 20", "EMA 50", "ADX", "VWAP"].map((h) => (
+                <th key={h} className="px-2 py-1">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.date} className="border-t border-amber-100">
+                <td className="px-2 py-1">{r.date}</td>
+                <td className="px-2 py-1">{r.side === "LONG" ? "up" : "down"} at {r.time}</td>
+                <td className="px-2 py-1">{r.failed}</td>
+                <td className="px-2 py-1">{n(r.values.price)}</td>
+                <td className="px-2 py-1">{n(r.values.ema20)}</td>
+                <td className="px-2 py-1">{n(r.values.ema50)}</td>
+                <td className="px-2 py-1">{n(r.values.adx)}</td>
+                <td className="px-2 py-1">{n(r.values.vwap)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
 // ---------------------------------------------------------------- gross / charges / net
 
 export interface CostFigures {

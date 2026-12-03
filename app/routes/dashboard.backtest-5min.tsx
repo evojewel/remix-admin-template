@@ -4,8 +4,9 @@ import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import {
   Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
-  entryLimitsRequest, NO_TRAILING, Tabs, TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, useCharges,
+  entryLimitsRequest, FilteredDays, IndicatorFields, indicatorsLabel, indicatorsRequest, NO_INDICATORS, NO_TRAILING, Tabs, TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, useCharges,
   type ChargesParams, type EntryLimits, type EntryLimitsParams, type TrailingParams, type TrailingValues,
+  type FilteredDay, type IndicatorParams, type IndicatorValues,
 } from "~/app/components/backtest/insights";
 
 // Local API URL handling (mirrors other routes)
@@ -62,6 +63,7 @@ interface Algo2Summary {
 }
 
 interface Algo2Params extends TrailingParams, ChargesParams, EntryLimitsParams {
+  indicators?: IndicatorParams | null;
   start_date: string;
   end_date?: string;
   instrument: number;
@@ -76,6 +78,8 @@ interface Algo2Response {
   summary: Algo2Summary;
   parameters: Algo2Params;
   results: Algo2ResultItem[];
+  filtered?: FilteredDay[];
+  warnings?: string[];
 }
 
 export default function BacktestFiveMin() {
@@ -91,6 +95,7 @@ export default function BacktestFiveMin() {
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
   const [charges, setCharges] = useCharges();
   const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "15:00", days: [...TRADE_DAYS] });
+  const [indicators, setIndicators] = useState<IndicatorValues>(NO_INDICATORS);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Symbol search
@@ -166,6 +171,7 @@ export default function BacktestFiveMin() {
           ...trailingRequest(trailing),
           ...chargesRequest(charges),
           ...entryLimitsRequest(entryLimits),
+          ...indicatorsRequest(indicators),
         } as Algo2Params),
       });
       if (!res.ok) {
@@ -175,6 +181,7 @@ export default function BacktestFiveMin() {
       }
       const data = (await res.json()) as Algo2Response;
       setResponse(data);
+      if (Array.isArray(data.warnings) && data.warnings.length > 0) setError(`Warning: ${data.warnings.join(" ")}`);
     } catch (e: any) {
       console.error(e);
       setError(e?.message || "Failed to run backtest");
@@ -320,6 +327,7 @@ export default function BacktestFiveMin() {
           </div>
         </div>
 
+        <IndicatorFields value={indicators} onChange={setIndicators} />
         <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
           note="For the first entry. Empty = until square-off. A reversal after the SL still happens after this time." />
         <TrailingFields value={trailing} onChange={setTrailing} />
@@ -367,6 +375,10 @@ export default function BacktestFiveMin() {
                   </span>
                 </div>
                 <div>
+                  <span className="text-sm text-slate-500">Indicators:</span>
+                  <span className="ml-2 font-medium text-slate-900">{indicatorsLabel(response.parameters.indicators)}</span>
+                </div>
+                <div>
                   <span className="text-sm text-slate-500">Min Move:</span>
                   <span className="ml-2 font-medium text-slate-900">{response.parameters.min_move}</span>
                 </div>
@@ -409,6 +421,7 @@ export default function BacktestFiveMin() {
             </div>
 
             <CostSummary summary={response.summary} params={response.parameters} />
+            <FilteredDays rows={response.filtered} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (
