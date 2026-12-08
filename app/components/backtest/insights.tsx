@@ -622,7 +622,8 @@ function BucketTable({ title, rows }: { title: string; rows: Bucket[] }) {
   );
 }
 
-export function Analytics({ trades, unitNote }: { trades: AnalyticsTrade[]; unitNote?: string }) {
+export function Analytics({ trades, unitNote, performance }:
+  { trades: AnalyticsTrade[]; unitNote?: string; performance?: Performance }) {
   if (trades.length === 0) {
     return <p className="text-sm text-slate-500">No trades in this backtest.</p>;
   }
@@ -637,8 +638,216 @@ export function Analytics({ trades, unitNote }: { trades: AnalyticsTrade[]; unit
         A success is a trade with a positive net P&L (after charges). {unitNote}
         {trades.length < 30 && " Small sample: with under 30 trades, these splits can be chance."}
       </p>
+      {performance && <MonthlyTable rows={performance.periods.monthly} />}
+      {performance && <BestWorst periods={performance.periods} />}
       <BucketTable title="By weekday" rows={byDay} />
       <BucketTable title="By entry session" rows={bySession} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- performance figures
+
+/** The API's "performance" block (engine/metrics.py). A trade = one position; P&L net of charges. */
+export interface ExitCount { count: number; pct: number }
+export interface PerformanceBlock {
+  trades: number;
+  wins: number;
+  losses: number;
+  win_rate: number;              // %
+  gross_profit: number;
+  gross_loss: number;
+  profit_factor: number | null;  // null = no losing trade
+  net: number;
+  charges: number;
+  avg_per_trade: number;
+  return_pct: number | null;
+  exits: Record<"target" | "sl" | "trailed_sl" | "square_off" | "mixed", ExitCount>;
+}
+export interface Drawdown { rupees: number; pct: number }
+export interface PeriodRow { period: string; trades: number; net: number }
+export interface MonthRow { month: string; days: number; trades: number; wins: number; win_rate: number;
+  gross: number; charges: number; net: number }
+export interface Periods {
+  monthly: MonthRow[];
+  day: { best: PeriodRow | null; worst: PeriodRow | null };
+  week: { best: PeriodRow | null; worst: PeriodRow | null };
+  month: { best: PeriodRow | null; worst: PeriodRow | null };
+}
+export interface Performance extends PerformanceBlock {
+  capital: number;
+  max_drawdown_closed: Drawdown;
+  max_drawdown_intraday: Drawdown;
+  recovery_factor: number | null;
+  by_side: { LONG: PerformanceBlock; SHORT: PerformanceBlock };
+  periods: Periods;
+}
+
+export const DEFAULT_CAPITAL = 100000;
+
+/** Starting capital: the base for drawdown % and return %. Empty = the server's default (₹1,00,000). */
+export function CapitalField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex-1 mt-4 md:mt-0">
+      <label htmlFor="capital" className="block mb-1 text-sm font-medium text-slate-700">Starting capital (₹)</label>
+      <input id="capital" type="number" min={1} step="any" placeholder={String(DEFAULT_CAPITAL)} value={value}
+        onChange={(e) => onChange(e.target.value)} className={INPUT} />
+      <p className="mt-1 text-xs text-slate-500">For drawdown % and return %. Empty = ₹1,00,000.</p>
+    </div>
+  );
+}
+
+export function capitalRequest(value: string): { capital?: number } {
+  const n = Number(value);
+  return value.trim() !== "" && n > 0 ? { capital: n } : {};
+}
+
+const pf = (n: number | null, hasTrades: boolean) => (n == null ? (hasTrades ? "no losses" : "—") : n.toFixed(2));
+const pct = (n: number) => `${n.toFixed(1)}%`;
+const exitCell = (e: ExitCount) => `${e.count} (${pct(e.pct)})`;
+
+function Stat({ label, value, sub, className = "text-slate-900" }:
+  { label: string; value: string; sub?: string; className?: string }) {
+  return (
+    <div className="p-3 bg-slate-50 rounded-lg">
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className={`text-lg font-medium ${className}`}>{value}</div>
+      {sub && <div className="text-xs text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+/** Profit factor, drawdowns, recovery factor, exit rates, and long vs short. */
+export function PerformancePanel({ p }: { p?: Performance }) {
+  if (!p) return null;
+  const has = p.trades > 0;
+  const sides: [string, PerformanceBlock][] = [["All", p], ["Long", p.by_side.LONG], ["Short", p.by_side.SHORT]];
+  return (
+    <div className="mb-6">
+      <h3 className="mb-2 text-md font-medium text-slate-800">Performance</h3>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="Profit factor" value={pf(p.profit_factor, has)}
+          sub={`${rupees(p.gross_profit)} won / ${rupees(p.gross_loss)} lost`} />
+        <Stat label="Recovery factor" value={p.recovery_factor == null ? "—" : p.recovery_factor.toFixed(2)}
+          sub="Net P&L ÷ max drawdown (intraday)" className={p.recovery_factor == null ? "text-slate-900" : tone(p.recovery_factor)} />
+        <Stat label="Max drawdown (intraday)" value={pct(p.max_drawdown_intraday.pct)} className="text-red-600"
+          sub={`${rupees(-p.max_drawdown_intraday.rupees)}, marked to market each minute`} />
+        <Stat label="Max drawdown (closed trades)" value={pct(p.max_drawdown_closed.pct)} className="text-red-600"
+          sub={`${rupees(-p.max_drawdown_closed.rupees)}, on equity after each trade`} />
+        <Stat label="Target rate" value={pct(p.exits.target.pct)} sub={`${p.exits.target.count} of ${p.trades} trades fully at target`} />
+        <Stat label="SL rate" value={pct(p.exits.sl.pct)} sub={`${p.exits.sl.count} of ${p.trades} trades fully at the original SL`} />
+        <Stat label="Return on capital" value={p.return_pct == null ? "—" : pct(p.return_pct)}
+          className={tone(p.net)} sub={`Starting capital ${rupees(p.capital)}`} />
+        <Stat label="Other exits" value={`${p.exits.trailed_sl.count} / ${p.exits.square_off.count} / ${p.exits.mixed.count}`}
+          sub="trailed SL / square-off / mixed" />
+      </div>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50">
+            <tr>
+              {["", "Trades", "Win rate", "Net P&L", "Avg per trade", "Profit factor", "Target rate", "SL rate", "Charges"].map((h) => (
+                <th key={h} className="px-3 py-2 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-200">
+            {sides.map(([label, b]) => (
+              <tr key={label} className={b.trades === 0 ? "text-slate-400" : "text-slate-900"}>
+                <td className="px-3 py-2 whitespace-nowrap font-medium">{label}</td>
+                <td className="px-3 py-2">{b.trades}</td>
+                <td className="px-3 py-2">{b.trades ? pct(b.win_rate) : "—"}</td>
+                <td className={`px-3 py-2 ${b.trades ? tone(b.net) : ""}`}>{b.trades ? rupees(b.net) : "—"}</td>
+                <td className={`px-3 py-2 ${b.trades ? tone(b.avg_per_trade) : ""}`}>{b.trades ? rupees(b.avg_per_trade) : "—"}</td>
+                <td className="px-3 py-2">{pf(b.profit_factor, b.trades > 0)}</td>
+                <td className="px-3 py-2">{b.trades ? exitCell(b.exits.target) : "—"}</td>
+                <td className="px-3 py-2">{b.trades ? exitCell(b.exits.sl) : "—"}</td>
+                <td className="px-3 py-2">{b.trades ? rupees(b.charges) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        A trade is one position: the parts of a T1/T2 position count as one trade, and an Algo 2 reversal as a
+        second. All P&L is after charges. Target rate counts trades where every part hit its target; SL rate,
+        trades where every part hit the original stop (a stop moved by trailing counts as "trailed SL").
+        Drawdown % is the fall from the highest equity so far (starting capital + P&L).
+      </p>
+    </div>
+  );
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const monthLabel = (ym: string) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+const dayLabel = (iso: string) => `${Number(iso.slice(8, 10))} ${monthLabel(iso.slice(0, 7))}`;
+
+function MonthlyTable({ rows }: { rows: MonthRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="mb-6">
+      <h4 className="mb-2 text-sm font-medium text-slate-800">Monthly performance</h4>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50">
+            <tr>
+              {["Month", "Days tested", "Trades", "Win rate", "Gross P&L", "Charges", "Net P&L"].map((h) => (
+                <th key={h} className="px-3 py-2 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-200">
+            {rows.map((m) => (
+              <tr key={m.month} className={m.trades === 0 ? "text-slate-400" : "text-slate-900"}>
+                <td className="px-3 py-2 whitespace-nowrap font-medium">{monthLabel(m.month)}</td>
+                <td className="px-3 py-2">{m.days}</td>
+                <td className="px-3 py-2">{m.trades}</td>
+                <td className="px-3 py-2">{m.trades ? pct(m.win_rate) : "—"}</td>
+                <td className={`px-3 py-2 ${m.trades ? tone(m.gross) : ""}`}>{m.trades ? rupees(m.gross) : "—"}</td>
+                <td className="px-3 py-2">{m.trades ? rupees(m.charges) : "—"}</td>
+                <td className={`px-3 py-2 ${m.trades ? tone(m.net) : ""}`}>{m.trades ? rupees(m.net) : "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function BestWorst({ periods }: { periods: Periods }) {
+  const rows: [string, { best: PeriodRow | null; worst: PeriodRow | null }, (k: string) => string][] = [
+    ["Day", periods.day, dayLabel],
+    ["Week", periods.week, (k) => `week of ${dayLabel(k)}`],
+    ["Month", periods.month, monthLabel],
+  ];
+  const cell = (r: PeriodRow | null, label: (k: string) => string) =>
+    r ? <><span className="font-medium">{label(r.period)}</span>{" "}
+      <span className={tone(r.net)}>{rupees(r.net)}</span>{" "}
+      <span className="text-slate-500">({r.trades} trade{r.trades === 1 ? "" : "s"})</span></> : "—";
+  return (
+    <div className="mb-6">
+      <h4 className="mb-2 text-sm font-medium text-slate-800">Best and worst periods (net P&L)</h4>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50">
+            <tr>
+              {["", "Best", "Worst"].map((h) => (
+                <th key={h} className="px-3 py-2 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-200">
+            {rows.map(([name, r, label]) => (
+              <tr key={name}>
+                <td className="px-3 py-2 whitespace-nowrap font-medium">{name}</td>
+                <td className="px-3 py-2">{cell(r.best, label)}</td>
+                <td className="px-3 py-2">{cell(r.worst, label)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-1 text-xs text-slate-500">Only periods with at least one trade. Weeks start on Monday.</p>
     </div>
   );
 }

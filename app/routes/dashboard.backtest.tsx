@@ -5,7 +5,7 @@ import { Button } from "~/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
+  Analytics, CapitalField, capitalRequest, PerformancePanel, type Performance, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
   entryLimitsRequest, FilteredDays, IndicatorFields, indicatorsLabel, indicatorsRequest, NO_INDICATORS, NO_TRAILING, Tabs, TargetsFields, targetsLabel, TRADE_DAYS, targetsRequest, TrailingFields,
   trailingLabel, trailingRequest, useCharges, type ChargesParams, type EntryLimits, type EntryLimitsParams,
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
@@ -98,6 +98,7 @@ interface BacktestResponse {
   parameters: BacktestParameters;
   results: BacktestResult[];
   filtered?: FilteredDay[];
+  performance?: Performance;
 }
 
 export default function BacktestStrategy() {
@@ -114,6 +115,7 @@ export default function BacktestStrategy() {
   const [stopLoss, setStopLoss] = useState(50);
   const [target, setTarget] = useState(100);
   const [lotSize, setLotSize] = useState(1);
+  const [capital, setCapital] = useState("");
   const [trailing, setTrailing] = useState<TrailingValues>(NO_TRAILING);
   const [charges, setCharges] = useCharges();
   const [targets, setTargets] = useState<TargetRow[]>([]);
@@ -240,6 +242,7 @@ export default function BacktestStrategy() {
           ...targetsRequest(targets),
           ...entryLimitsRequest(entryLimits),
           ...indicatorsRequest(indicators),
+          ...capitalRequest(capital),
         }),
       });
 
@@ -502,6 +505,8 @@ export default function BacktestStrategy() {
                 : "Units per lot come from the contract (NIFTY 50 index: the current NIFTY future's lot size)"}
             </p>
           </div>
+
+          <CapitalField value={capital} onChange={setCapital} />
         </div>
 
         <IndicatorFields value={indicators} onChange={setIndicators} />
@@ -640,11 +645,12 @@ export default function BacktestStrategy() {
             </div>
 
             <CostSummary summary={backtestResults.summary} params={backtestResults.parameters} />
+            <PerformancePanel p={backtestResults.performance} />
             <FilteredDays rows={backtestResults.filtered} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (
-              <Analytics trades={backtestResults.results} unitNote="One trade per day." />
+              <Analytics trades={backtestResults.results} unitNote="One trade per day." performance={backtestResults.performance} />
             ) : (
             <div className="mt-2">
               <h3 className="mb-2 text-md font-medium text-slate-800">Detailed Results</h3>

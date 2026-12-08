@@ -3,7 +3,7 @@ import type { MetaFunction } from "@remix-run/node";
 import { Button } from "~/components/ui/button";
 import { Label } from "~/components/ui/label";
 import {
-  Analytics, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
+  Analytics, CapitalField, capitalRequest, PerformancePanel, type Performance, ChargesFields, chargesLabel, chargesRequest, CostSummary, EntryLimitsFields, entryLimitsLabel,
   entryLimitsRequest, FilteredDays, IndicatorFields, indicatorsLabel, indicatorsRequest, NO_INDICATORS, NO_TRAILING, Tabs, TRADE_DAYS, TrailingFields, trailingLabel, trailingRequest, useCharges,
   type ChargesParams, type EntryLimits, type EntryLimitsParams, type TrailingParams, type TrailingValues,
   type FilteredDay, type IndicatorParams, type IndicatorValues,
@@ -80,6 +80,7 @@ interface Algo2Response {
   results: Algo2ResultItem[];
   filtered?: FilteredDay[];
   warnings?: string[];
+  performance?: Performance;
 }
 
 export default function BacktestFiveMin() {
@@ -89,6 +90,7 @@ export default function BacktestFiveMin() {
   const [endDate, setEndDate] = useState("");
   const [yTime, setYTime] = useState("15:15");
   const [lotSize, setLotSize] = useState(1);
+  const [capital, setCapital] = useState("");
   const [multiplier, setMultiplier] = useState(1.3);
   const [minMove, setMinMove] = useState(30);
   const [exchange, setExchange] = useState("NFO");
@@ -172,6 +174,7 @@ export default function BacktestFiveMin() {
           ...chargesRequest(charges),
           ...entryLimitsRequest(entryLimits),
           ...indicatorsRequest(indicators),
+          ...capitalRequest(capital),
         } as Algo2Params),
       });
       if (!res.ok) {
@@ -233,6 +236,8 @@ export default function BacktestFiveMin() {
             className="block w-full px-3 py-2 border rounded-md border-slate-300 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
           />
         </div>
+
+        <CapitalField value={capital} onChange={setCapital} />
 
         <div className="space-y-2">
           <Label htmlFor="multiplier">Target Multiplier</Label>
@@ -399,11 +404,11 @@ export default function BacktestFiveMin() {
 
             <div className="mb-6 grid grid-cols-2 gap-4 md:grid-cols-4">
               <div className="p-4 bg-slate-50 rounded-lg">
-                <div className="text-xs text-slate-500">Total Trades</div>
+                <div className="text-xs text-slate-500">Traded days</div>
                 <div className="text-xl font-medium text-slate-900">{response.summary.total_trades}</div>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
-                <div className="text-xs text-slate-500">Win Rate</div>
+                <div className="text-xs text-slate-500">Day win rate</div>
                 <div className="text-xl font-medium text-slate-900">{(response.summary.win_rate * 100).toFixed(1)}%</div>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
@@ -413,7 +418,7 @@ export default function BacktestFiveMin() {
                 </div>
               </div>
               <div className="p-4 bg-slate-50 rounded-lg">
-                <div className="text-xs text-slate-500">Avg P&L</div>
+                <div className="text-xs text-slate-500">Avg P&L per day</div>
                 <div className={`text-xl font-medium ${response.summary.avg_profit_loss >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                   {response.summary.avg_profit_loss.toFixed(2)}
                 </div>
@@ -421,6 +426,7 @@ export default function BacktestFiveMin() {
             </div>
 
             <CostSummary summary={response.summary} params={response.parameters} />
+            <PerformancePanel p={response.performance} />
             <FilteredDays rows={response.filtered} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
@@ -430,6 +436,7 @@ export default function BacktestFiveMin() {
                   .filter((r) => r.trades.length > 0)
                   .map((r) => ({ date: r.date, entry_time: r.trades[0].entry_time, profit_loss: r.profit_loss }))}
                 unitNote="One row per day: the session is the first entry's time, and the P&L includes the reversal if there was one."
+                performance={response.performance}
               />
             ) : (
             <div className="mt-2">
