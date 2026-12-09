@@ -674,6 +674,8 @@ export interface Periods {
   week: { best: PeriodRow | null; worst: PeriodRow | null };
   month: { best: PeriodRow | null; worst: PeriodRow | null };
 }
+/** The longest run of losses (or wins) in a row, in order of entry. */
+export interface Run { trades: number; rupees: number; from: string; to: string }
 export interface Performance extends PerformanceBlock {
   capital: number;
   max_drawdown_closed: Drawdown;
@@ -681,6 +683,7 @@ export interface Performance extends PerformanceBlock {
   recovery_factor: number | null;
   by_side: { LONG: PerformanceBlock; SHORT: PerformanceBlock };
   periods: Periods;
+  streaks?: { losing: Run | null; winning: Run | null };  // absent from an API older than 10 Dec 2026
 }
 
 export const DEFAULT_CAPITAL = 100000;
@@ -704,6 +707,9 @@ export function capitalRequest(value: string): { capital?: number } {
 
 const pf = (n: number | null, hasTrades: boolean) => (n == null ? (hasTrades ? "no losses" : "—") : n.toFixed(2));
 const pct = (n: number) => `${n.toFixed(1)}%`;
+const runValue = (r: Run | null) => (r ? `${r.trades} trade${r.trades === 1 ? "" : "s"}` : "—");
+const runSub = (r: Run | null) =>
+  r ? `${rupees(r.rupees)}, ${dayLabel(r.from)}${r.to !== r.from ? ` – ${dayLabel(r.to)}` : ""}` : "none";
 const exitCell = (e: ExitCount) => `${e.count} (${pct(e.pct)})`;
 
 function Stat({ label, value, sub, className = "text-slate-900" }:
@@ -740,6 +746,16 @@ export function PerformancePanel({ p }: { p?: Performance }) {
           className={tone(p.net)} sub={`Starting capital ${rupees(p.capital)}`} />
         <Stat label="Other exits" value={`${p.exits.trailed_sl.count} / ${p.exits.square_off.count} / ${p.exits.mixed.count}`}
           sub="trailed SL / square-off / mixed" />
+        {p.streaks && (
+          <>
+            <Stat label="Longest losing run" value={runValue(p.streaks.losing)} className={p.streaks.losing ? "text-red-600" : "text-slate-900"}
+              sub={runSub(p.streaks.losing)} />
+            <Stat label="Longest winning run" value={runValue(p.streaks.winning)} className={p.streaks.winning ? "text-green-700" : "text-slate-900"}
+              sub={runSub(p.streaks.winning)} />
+            <Stat label="Capital at 2× the worst drawdown" value={has ? rupees(2 * p.max_drawdown_intraday.rupees) : "—"}
+              sub="Twice the intraday max drawdown, for these lots: room to keep trading through the worst stretch again" />
+          </>
+        )}
       </div>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-full divide-y divide-slate-200 text-sm">
@@ -772,6 +788,89 @@ export function PerformancePanel({ p }: { p?: Performance }) {
         second. All P&L is after charges. Target rate counts trades where every part hit its target; SL rate,
         trades where every part hit the original stop (a stop moved by trailing counts as "trailed SL").
         Drawdown % is the fall from the highest equity so far (starting capital + P&L).
+      </p>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- tune period vs test period
+
+/** Test-period dates (optional): the same settings are also run on these, without the pattern analysis. */
+export interface TestPeriod { start: string; end: string }
+export const NO_TEST_PERIOD: TestPeriod = { start: "", end: "" };
+
+export function TestPeriodFields({ value, onChange }: { value: TestPeriod; onChange: (v: TestPeriod) => void }) {
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="mb-2 text-sm font-medium text-slate-700">Check on another period (optional)</div>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+        Test period from
+        <input type="date" aria-label="Test period start" value={value.start}
+          onChange={(e) => onChange({ ...value, start: e.target.value })} className="px-2 py-1 border rounded-md border-slate-300" />
+        to
+        <input type="date" aria-label="Test period end" value={value.end}
+          onChange={(e) => onChange({ ...value, end: e.target.value })} className="px-2 py-1 border rounded-md border-slate-300" />
+        {(value.start || value.end) && (
+          <button type="button" className="text-cyan-700 hover:underline" onClick={() => onChange(NO_TEST_PERIOD)}>Clear</button>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Runs the same settings on these dates too (ORB only, without the candlestick patterns) and shows both side by
+        side. Tune on the main dates, then pick test dates you did not tune on: if the result holds there, the
+        settings are less likely to be fitted to chance. Empty = off.
+      </p>
+    </div>
+  );
+}
+
+export interface PeriodResult { label: string; from: string; to: string; p: Performance }
+
+/** The main run and the test run side by side, on the figures that say whether an edge holds. */
+export function ComparePanel({ main, test }: { main: PeriodResult; test: PeriodResult }) {
+  const days = (p: Performance) => p.periods.monthly.reduce((n, m) => n + m.days, 0);
+  const rows: [string, (p: Performance) => string, ((p: Performance) => string)?][] = [
+    ["Days tested", (p) => String(days(p))],
+    ["Trades", (p) => String(p.trades)],
+    ["Win rate", (p) => (p.trades ? pct(p.win_rate) : "—")],
+    ["Net P&L", (p) => (p.trades ? rupees(p.net) : "—"), (p) => tone(p.net)],
+    ["Avg net per trade", (p) => (p.trades ? rupees(p.avg_per_trade) : "—"), (p) => tone(p.avg_per_trade)],
+    ["Net per 100 days tested", (p) => (days(p) ? rupees((p.net / days(p)) * 100) : "—"), (p) => tone(p.net)],
+    ["Profit factor", (p) => pf(p.profit_factor, p.trades > 0)],
+    ["Max drawdown (intraday)", (p) => (p.trades ? `${rupees(-p.max_drawdown_intraday.rupees)} (${pct(p.max_drawdown_intraday.pct)})` : "—")],
+    ["Recovery factor", (p) => (p.recovery_factor == null ? "—" : p.recovery_factor.toFixed(2))],
+    ["Longest losing run", (p) => (p.streaks ? runValue(p.streaks.losing) : "—")],
+  ];
+  const span = (r: PeriodResult) => `${dayLabel(r.from)}${r.to !== r.from ? ` – ${dayLabel(r.to)}` : ""}`;
+  return (
+    <div className="mb-6">
+      <h3 className="mb-2 text-md font-medium text-slate-800">Main period vs test period</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-full divide-y divide-slate-200 text-sm">
+          <thead className="bg-slate-50">
+            <tr>
+              <th className="px-3 py-2 text-left text-xs font-medium text-slate-500 uppercase tracking-wider"></th>
+              {[main, test].map((r) => (
+                <th key={r.label} className="px-3 py-2 text-left text-xs font-medium text-slate-500 tracking-wider">
+                  <span className="uppercase">{r.label}</span><div className="font-normal normal-case">{span(r)}</div>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="bg-white divide-y divide-slate-200">
+            {rows.map(([label, value, cls]) => (
+              <tr key={label}>
+                <td className="px-3 py-2 whitespace-nowrap text-slate-600">{label}</td>
+                {[main, test].map((r) => (
+                  <td key={r.label} className={`px-3 py-2 whitespace-nowrap ${cls && r.p.trades ? cls(r.p) : "text-slate-900"}`}>{value(r.p)}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Periods differ in length, so compare the rates (win rate, average per trade, net per 100 days, profit factor,
+        recovery factor), not the totals. The test run is ORB only; the main run&apos;s pattern table is not repeated.
       </p>
     </div>
   );

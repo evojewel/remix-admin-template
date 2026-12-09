@@ -10,6 +10,7 @@ import {
   trailingLabel, trailingRequest, useCharges, type ChargesParams, type EntryLimits, type EntryLimitsParams,
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
   type FilteredDay, type IndicatorParams, type IndicatorValues,
+  ComparePanel, NO_TEST_PERIOD, TestPeriodFields, type TestPeriod,
 } from "~/app/components/backtest/insights";
 import { DEFAULT_PATTERNS, PatternFields, patternsRequest, PatternTable, type PatternAnalysis, type PatternValues }
   from "~/app/components/backtest/patterns";
@@ -17,6 +18,15 @@ import { DEFAULT_PATTERNS, PatternFields, patternsRequest, PatternTable, type Pa
 export const meta: MetaFunction = () => {
   return [{ title: "ORB Backtest (opening-range breakout) | Admin Dashboard" }];
 };
+
+/** The form as last used in this browser (localStorage), restored when the page loads. */
+const SETTINGS_KEY = "algo.orb-settings.v1";
+interface SavedSettings {
+  startDate: string; endDate: string; xTime: string; yTime: string; entryTime: string;
+  stopLoss: number; target: number; lotSize: number; capital: string;
+  trailing: TrailingValues; targets: TargetRow[]; entryLimits: EntryLimits; indicators: IndicatorValues;
+  patterns: PatternValues; testPeriod: TestPeriod;
+}
 
 // Define API URL based on environment - but use useEffect for window access
 let API_URL = "https://algo-api.evoqins.dev"; // Default value during server-side rendering
@@ -125,12 +135,16 @@ export default function BacktestStrategy() {
   const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "", days: [...TRADE_DAYS] });
   const [indicators, setIndicators] = useState<IndicatorValues>(NO_INDICATORS);
   const [patterns, setPatterns] = useState<PatternValues>(DEFAULT_PATTERNS);
+  const [testPeriod, setTestPeriod] = useState<TestPeriod>(NO_TEST_PERIOD);
+  const [endDateBad, setEndDateBad] = useState(false); // the browser holds a date that doesn't exist, e.g. 31/11
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [backtestResults, setBacktestResults] = useState<BacktestResponse | null>(null);
+  const [testResults, setTestResults] = useState<{ from: string; to: string; performance: Performance } | null>(null);
 
   // API status
   const [apiStatus, setApiStatus] = useState("checking");
@@ -161,15 +175,53 @@ export default function BacktestStrategy() {
     checkApiStatus();
   }, []);
 
-  // Set default date to today
+  // The last settings used in this browser, so a reload doesn't mean typing them all again (Vinod, 9 Dec).
+  // Charges are kept separately (useCharges). Nothing saved yet: start date = today.
   useEffect(() => {
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, '0');
-    const day = String(today.getDate()).padStart(2, '0');
-
-    setStartDate(`${year}-${month}-${day}`);
+    let saved: Partial<SavedSettings> | null = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) ?? "null");
+    } catch {
+      saved = null;
+    }
+    if (saved) {
+      if (saved.startDate) setStartDate(saved.startDate);
+      if (saved.endDate !== undefined) setEndDate(saved.endDate);
+      if (saved.xTime) setXTime(saved.xTime);
+      if (saved.yTime) setYTime(saved.yTime);
+      if (saved.entryTime) setEntryTime(saved.entryTime);
+      if (saved.stopLoss !== undefined) setStopLoss(saved.stopLoss);
+      if (saved.target !== undefined) setTarget(saved.target);
+      if (saved.lotSize !== undefined) setLotSize(saved.lotSize);
+      if (saved.capital !== undefined) setCapital(saved.capital);
+      if (saved.trailing) setTrailing(saved.trailing);
+      if (saved.targets) setTargets(saved.targets);
+      if (saved.entryLimits) setEntryLimits(saved.entryLimits);
+      if (saved.indicators) setIndicators(saved.indicators);
+      if (saved.patterns) setPatterns({ ...DEFAULT_PATTERNS, ...saved.patterns });
+      if (saved.testPeriod) setTestPeriod(saved.testPeriod);
+    }
+    if (!saved?.startDate) {
+      const today = new Date();
+      const year = today.getFullYear();
+      const month = String(today.getMonth() + 1).padStart(2, '0');
+      const day = String(today.getDate()).padStart(2, '0');
+      setStartDate(`${year}-${month}-${day}`);
+    }
+    setSettingsLoaded(true);
   }, []);
+
+  useEffect(() => {
+    if (!settingsLoaded) return; // don't overwrite the saved settings with the defaults before they load
+    const s: SavedSettings = { startDate, endDate, xTime, yTime, entryTime, stopLoss, target, lotSize, capital,
+      trailing, targets, entryLimits, indicators, patterns, testPeriod };
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+    } catch {
+      // storage full or blocked: the page still works, it just won't remember
+    }
+  }, [settingsLoaded, startDate, endDate, xTime, yTime, entryTime, stopLoss, target, lotSize, capital, trailing,
+    targets, entryLimits, indicators, patterns, testPeriod]);
 
   // Update symbol search to include exchange
   const searchSymbols = async (query: string) => {
@@ -222,8 +274,42 @@ export default function BacktestStrategy() {
 
   // Run backtest with API call
   const runBacktest = async () => {
+    // An impossible date (31/11) reaches us as an empty value, which used to run the start date alone.
+    if (endDateBad) {
+      setError("The end date is not a real date (for example 31 November). Fix it, or clear it to test only the start date.");
+      return;
+    }
+    if (endDate && endDate < startDate) {
+      setError("The end date is before the start date.");
+      return;
+    }
+    const testOn = Boolean(testPeriod.start);
+    if (testOn && testPeriod.end && testPeriod.end < testPeriod.start) {
+      setError("The test period ends before it starts.");
+      return;
+    }
     setIsLoading(true);
     setError(null);
+    setTestResults(null);
+
+    const body = {
+      start_date: startDate,
+      end_date: endDate || startDate,
+      instrument,
+      x_time: xTime,
+      y_time: yTime,
+      entry_time: entryTime,
+      stop_loss: stopLoss,
+      target,
+      lot_size: lotSize,
+      ...trailingRequest(trailing),
+      ...chargesRequest(charges),
+      ...targetsRequest(targets),
+      ...entryLimitsRequest(entryLimits),
+      ...indicatorsRequest(indicators),
+      ...capitalRequest(capital),
+      ...patternsRequest(patterns),
+    };
 
     try {
       const response = await fetch(`${API_URL}/backtest`, {
@@ -231,24 +317,7 @@ export default function BacktestStrategy() {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          start_date: startDate,
-          end_date: endDate || startDate,
-          instrument,
-          x_time: xTime,
-          y_time: yTime,
-          entry_time: entryTime,
-          stop_loss: stopLoss,
-          target,
-          lot_size: lotSize,
-          ...trailingRequest(trailing),
-          ...chargesRequest(charges),
-          ...targetsRequest(targets),
-          ...entryLimitsRequest(entryLimits),
-          ...indicatorsRequest(indicators),
-          ...capitalRequest(capital),
-          ...patternsRequest(patterns),
-        }),
+        body: JSON.stringify(body),
       });
 
       if (!response.ok) {
@@ -261,8 +330,31 @@ export default function BacktestStrategy() {
 
       const data = await response.json();
       setBacktestResults(data);
-      if (Array.isArray(data.warnings) && data.warnings.length > 0) {
-        setError(`Warning: ${data.warnings.join(" ")}`);
+      const notes: string[] = Array.isArray(data.warnings) ? [...data.warnings] : [];
+
+      if (testOn) {
+        // The same settings on the test dates, ORB only (the pattern analysis is what makes runs long).
+        const from = testPeriod.start, to = testPeriod.end || testPeriod.start;
+        try {
+          const r = await fetch(`${API_URL}/backtest`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...body, start_date: from, end_date: to,
+              patterns: { enabled: false, options: {}, tweezer_atr_pct: 10 } }),
+          });
+          if (r.ok) {
+            const t = await r.json();
+            setTestResults({ from, to, performance: t.performance });
+          } else {
+            const detail = await r.json().then((b) => b?.detail).catch(() => null);
+            notes.push(`Test period failed (${r.status}): ${detail ?? r.statusText}.`);
+          }
+        } catch {
+          notes.push("Test period failed: could not reach the API server.");
+        }
+      }
+      if (notes.length > 0) {
+        setError(`Warning: ${notes.join(" ")}`);
       }
     } catch (err) {
       console.error("Error running backtest:", err);
@@ -406,12 +498,17 @@ export default function BacktestStrategy() {
               type="date"
               id="endDate"
               value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="block w-full px-3 py-2 border rounded-md border-slate-300 focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500"
+              onChange={(e) => { setEndDate(e.target.value); setEndDateBad(e.target.validity.badInput); }}
+              onBlur={(e) => setEndDateBad(e.target.validity.badInput)}
+              className={`block w-full px-3 py-2 border rounded-md focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 ${endDateBad ? "border-red-500" : "border-slate-300"}`}
             />
-            <p className="mt-1 text-xs text-slate-500">
-              Leave empty to backtest only the start date
-            </p>
+            {endDateBad ? (
+              <p className="mt-1 text-xs text-red-700">Not a real date (for example 31 November). Fix it or clear it.</p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                {endDate ? "Leave empty to backtest only the start date" : "Empty: only the start date is tested"}
+              </p>
+            )}
           </div>
         </div>
 
@@ -521,6 +618,7 @@ export default function BacktestStrategy() {
         <TargetsFields rows={targets} onChange={setTargets} />
         <TrailingFields value={trailing} onChange={setTrailing} />
         <ChargesFields value={charges} onChange={setCharges} />
+        <TestPeriodFields value={testPeriod} onChange={setTestPeriod} />
 
         <div className="flex mt-6">
           <Button
@@ -652,6 +750,12 @@ export default function BacktestStrategy() {
 
             <CostSummary summary={backtestResults.summary} params={backtestResults.parameters} />
             <PerformancePanel p={backtestResults.performance} />
+            {testResults && backtestResults.performance && (
+              <ComparePanel
+                main={{ label: "Main period", from: backtestResults.parameters.start_date,
+                  to: backtestResults.parameters.end_date, p: backtestResults.performance }}
+                test={{ label: "Test period", from: testResults.from, to: testResults.to, p: testResults.performance }} />
+            )}
             <FilteredDays rows={backtestResults.filtered} />
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
