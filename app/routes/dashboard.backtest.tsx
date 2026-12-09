@@ -11,6 +11,8 @@ import {
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
   type FilteredDay, type IndicatorParams, type IndicatorValues,
 } from "~/app/components/backtest/insights";
+import { DEFAULT_PATTERNS, PatternFields, patternsRequest, PatternTable, type PatternAnalysis, type PatternValues }
+  from "~/app/components/backtest/patterns";
 
 export const meta: MetaFunction = () => {
   return [{ title: "ORB Backtest (opening-range breakout) | Admin Dashboard" }];
@@ -99,6 +101,7 @@ interface BacktestResponse {
   results: BacktestResult[];
   filtered?: FilteredDay[];
   performance?: Performance;
+  patterns?: PatternAnalysis;
 }
 
 export default function BacktestStrategy() {
@@ -121,6 +124,7 @@ export default function BacktestStrategy() {
   const [targets, setTargets] = useState<TargetRow[]>([]);
   const [entryLimits, setEntryLimits] = useState<EntryLimits>({ noTradesFrom: "", days: [...TRADE_DAYS] });
   const [indicators, setIndicators] = useState<IndicatorValues>(NO_INDICATORS);
+  const [patterns, setPatterns] = useState<PatternValues>(DEFAULT_PATTERNS);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
 
   // Results state
@@ -243,6 +247,7 @@ export default function BacktestStrategy() {
           ...entryLimitsRequest(entryLimits),
           ...indicatorsRequest(indicators),
           ...capitalRequest(capital),
+          ...patternsRequest(patterns),
         }),
       });
 
@@ -510,6 +515,7 @@ export default function BacktestStrategy() {
         </div>
 
         <IndicatorFields value={indicators} onChange={setIndicators} />
+        <PatternFields value={patterns} onChange={setPatterns} />
         <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
           note="Empty = until Y time. A trade already open still runs to its SL, target or Y time." />
         <TargetsFields rows={targets} onChange={setTargets} />
@@ -650,7 +656,10 @@ export default function BacktestStrategy() {
 
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (
-              <Analytics trades={backtestResults.results} unitNote="One trade per day." performance={backtestResults.performance} />
+              <>
+                <Analytics trades={backtestResults.results} unitNote="One trade per day." performance={backtestResults.performance} />
+                <PatternTable data={backtestResults.patterns} />
+              </>
             ) : (
             <div className="mt-2">
               <h3 className="mb-2 text-md font-medium text-slate-800">Detailed Results</h3>
