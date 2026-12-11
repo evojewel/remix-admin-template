@@ -193,7 +193,7 @@ export default function BacktestStrategy() {
     checkApiStatus();
   }, []);
 
-  // The last settings used in this browser, so a reload doesn't mean typing them all again (Vinod, 9 Dec).
+  // The last settings used in this browser, so a reload doesn't mean typing them all again.
   // Charges are kept separately (useCharges). Nothing saved yet: start date = today.
   const applySettings = (saved: Partial<SavedSettings>) => {
       if (saved.startDate) setStartDate(saved.startDate);
