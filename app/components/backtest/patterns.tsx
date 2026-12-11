@@ -23,6 +23,29 @@ export interface PatternValues {
 
 export const DEFAULT_PATTERNS: PatternValues = { enabled: true, options: {}, tweezerPct: "10" };
 
+/** Which signals the backtest itself trades: ORB, chosen patterns, or both (API `strategy`). */
+export interface StrategyValues {
+  orb: boolean;
+  patterns: string[]; // pattern keys
+  timeframe: number;  // 1, 3 or 5: the candles the patterns are read on
+}
+
+export const DEFAULT_STRATEGY: StrategyValues = { orb: true, patterns: [], timeframe: 1 };
+
+export function strategyRequest(v: StrategyValues) {
+  return { strategy: { orb: v.orb, patterns: v.patterns, timeframe: v.timeframe } };
+}
+
+export interface StrategyParams { orb: boolean; patterns: string[]; timeframe: number }
+
+/** For the results' Parameters box. Pattern names come from the catalogue when it has loaded. */
+export function strategyLabel(s: StrategyParams | null | undefined, specs?: PatternSpec[] | null): string {
+  if (!s || s.patterns.length === 0) return "ORB";
+  const name = (k: string) => specs?.find((p) => p.key === k)?.name ?? k;
+  const list = s.patterns.map(name).join(", ");
+  return `${s.orb ? "ORB + " : ""}${list} (${s.timeframe}M candles), whichever comes first`;
+}
+
 export function patternsRequest(v: PatternValues) {
   const pct = Number(v.tweezerPct);
   return {
@@ -34,7 +57,7 @@ export function patternsRequest(v: PatternValues) {
   };
 }
 
-function useCatalogue(): [PatternSpec[] | null, string | null] {
+export function useCatalogue(): [PatternSpec[] | null, string | null] {
   const [specs, setSpecs] = useState<PatternSpec[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -48,29 +71,91 @@ function useCatalogue(): [PatternSpec[] | null, string | null] {
 
 const sideLabel = (sides: string[]) => (sides.length === 2 ? "long and short" : sides[0] === "LONG" ? "long" : "short");
 
-export function PatternFields({ value, onChange }: { value: PatternValues; onChange: (v: PatternValues) => void }) {
-  const [specs, error] = useCatalogue();
-  const switchesOn = Object.values(value.options).reduce((n, list) => n + list.length, 0);
+/** What the backtest trades: ORB and / or chosen patterns, on one timeframe. */
+export function StrategyFields({ value, onChange, specs, error }: {
+  value: StrategyValues; onChange: (v: StrategyValues) => void; specs: PatternSpec[] | null; error: string | null;
+}) {
+  const togglePattern = (key: string) => {
+    const has = value.patterns.includes(key);
+    // Kept in the catalogue's order, so the label and the request read the same way every time.
+    const next = (specs ?? []).map((p) => p.key).filter((k) => (k === key ? !has : value.patterns.includes(k)));
+    onChange({ ...value, patterns: next });
+  };
+  const nothing = !value.orb && value.patterns.length === 0;
+  return (
+    <div className="mb-4 p-4 rounded-lg border border-slate-200">
+      <div className="text-sm font-medium text-slate-700">Strategy: what this backtest trades</div>
+      <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={value.orb} onChange={() => onChange({ ...value, orb: !value.orb })} />
+        <span>ORB breakout</span>
+      </label>
+      <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
+        <span>Candlestick patterns ({value.patterns.length ? `${value.patterns.length} ticked` : "none"})</span>
+        {value.patterns.length > 0 && (
+          <>
+            <button type="button" className="text-xs text-cyan-700 underline"
+              onClick={() => onChange({ ...value, patterns: [] })}>clear</button>
+            <label className="flex items-center gap-1 text-xs">
+              <span>read on</span>
+              <select value={value.timeframe} aria-label="Pattern timeframe"
+                onChange={(e) => onChange({ ...value, timeframe: Number(e.target.value) })}
+                className="px-2 py-0.5 border rounded-md border-slate-300">
+                {[1, 3, 5].map((tf) => <option key={tf} value={tf}>{tf}-minute candles</option>)}
+              </select>
+            </label>
+          </>
+        )}
+      </div>
+      {error && <p className="mt-1 text-xs text-amber-700">{error}</p>}
+      <div className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-3">
+        {(specs ?? []).map((p) => (
+          <label key={p.key} className="flex items-start gap-2 text-xs text-slate-700">
+            <input type="checkbox" className="mt-0.5" checked={value.patterns.includes(p.key)}
+              onChange={() => togglePattern(p.key)} />
+            <span>{p.name} <span className="text-slate-500">({sideLabel(p.sides)})</span></span>
+          </label>
+        ))}
+      </div>
+      {nothing && <p className="mt-2 text-xs text-red-700">Tick ORB or at least one pattern.</p>}
+      <p className="mt-2 text-xs text-slate-500">
+        ORB alone is the usual backtest. With patterns ticked, the backtest is one strategy that takes whichever ticked
+        signal comes first: one position at a time, and after it closes the next signal that forms can enter. Each
+        signal trades at most once a day, so a day can have several trades, and each is its own row in Trades. SL,
+        target(s), trailing, the entry window, &quot;no new trades from&quot;, indicator filters and charges are this
+        page&apos;s settings. The optional conditions below apply to the ticked patterns.
+      </p>
+    </div>
+  );
+}
+
+export function PatternFields({ value, onChange, chosen, specs, error }: {
+  value: PatternValues; onChange: (v: PatternValues) => void; chosen: string[]; specs: PatternSpec[] | null;
+  error: string | null;
+}) {
   const toggle = (pattern: string, option: string) => {
     const current = value.options[pattern] ?? [];
     const next = current.includes(option) ? current.filter((o) => o !== option) : [...current, option];
     onChange({ ...value, options: { ...value.options, [pattern]: next } });
   };
+  // The switches matter to the analysis (every pattern) and to the ticked patterns.
+  const shown = (specs ?? []).filter((p) => value.enabled || chosen.includes(p.key));
+  const switchesOn = shown.reduce((n, p) => n + (value.options[p.key] ?? []).length, 0);
   return (
     <div className="mb-4 p-4 rounded-lg border border-slate-200">
       <label className="flex items-start gap-2 text-sm font-medium text-slate-700">
         <input type="checkbox" className="mt-1" checked={value.enabled}
           onChange={() => onChange({ ...value, enabled: !value.enabled })} />
-        <span>Candlestick patterns: analyse all 17 on 1, 3 and 5-minute candles (results in the Analytics tab)</span>
+        <span>Also analyse all 17 candlestick patterns on 1, 3 and 5-minute candles (table in the Analytics tab)</span>
       </label>
-      {value.enabled && (
+      {shown.length > 0 && (
         <details className="mt-3 text-sm text-slate-700">
           <summary className="cursor-pointer text-slate-600">
             Optional conditions ({switchesOn ? `${switchesOn} on` : "all off"})
+            {!value.enabled && " for the ticked patterns"}
           </summary>
           {error && <p className="mt-2 text-xs text-amber-700">{error}</p>}
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            {(specs ?? []).map((p) => (
+            {shown.map((p) => (
               <div key={p.key}>
                 <div className="font-medium text-slate-800">
                   {p.name} <span className="text-xs font-normal text-slate-500">({sideLabel(p.sides)})</span>

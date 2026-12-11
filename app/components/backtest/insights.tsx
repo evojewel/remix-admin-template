@@ -815,7 +815,7 @@ export function TestPeriodFields({ value, onChange }: { value: TestPeriod; onCha
         )}
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        Runs the same settings on these dates too (ORB only, without the candlestick patterns) and shows both side by
+        Runs the same settings and strategy on these dates too (without the all-pattern analysis) and shows both side by
         side. Tune on the main dates, then pick test dates you did not tune on: if the result holds there, the
         settings are less likely to be fitted to chance. Empty = off.
       </p>
@@ -870,7 +870,7 @@ export function ComparePanel({ main, test }: { main: PeriodResult; test: PeriodR
       </div>
       <p className="mt-2 text-xs text-slate-500">
         Periods differ in length, so compare the rates (win rate, average per trade, net per 100 days, profit factor,
-        recovery factor), not the totals. The test run is ORB only; the main run&apos;s pattern table is not repeated.
+        recovery factor), not the totals. The test run trades the same strategy; the main run&apos;s pattern table is not repeated.
       </p>
     </div>
   );

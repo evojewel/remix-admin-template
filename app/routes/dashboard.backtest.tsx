@@ -10,10 +10,13 @@ import {
   trailingLabel, trailingRequest, useCharges, type ChargesParams, type EntryLimits, type EntryLimitsParams,
   type PartialTargetParam, type TargetRow, type TrailingParams, type TrailingValues,
   type FilteredDay, type IndicatorParams, type IndicatorValues,
-  ComparePanel, NO_TEST_PERIOD, TestPeriodFields, type TestPeriod,
+  ComparePanel, NO_TEST_PERIOD, TestPeriodFields, type TestPeriod, type ChargesValues,
 } from "~/app/components/backtest/insights";
-import { DEFAULT_PATTERNS, PatternFields, patternsRequest, PatternTable, type PatternAnalysis, type PatternValues }
-  from "~/app/components/backtest/patterns";
+import {
+  DEFAULT_PATTERNS, DEFAULT_STRATEGY, PatternFields, patternsRequest, PatternTable, StrategyFields, strategyLabel,
+  strategyRequest, useCatalogue, type PatternAnalysis, type PatternValues, type StrategyParams, type StrategyValues,
+} from "~/app/components/backtest/patterns";
+import { fetchSaved, SavedBacktests } from "~/app/components/backtest/saved";
 
 export const meta: MetaFunction = () => {
   return [{ title: "ORB Backtest (opening-range breakout) | Admin Dashboard" }];
@@ -26,7 +29,13 @@ interface SavedSettings {
   stopLoss: number; target: number; lotSize: number; capital: string;
   trailing: TrailingValues; targets: TargetRow[]; entryLimits: EntryLimits; indicators: IndicatorValues;
   patterns: PatternValues; testPeriod: TestPeriod;
+  strategy: StrategyValues; charges: ChargesValues; // charges: in saved backtests only (kept apart in the browser)
+  instrument: number; symbol: Symbol | null; exchange: string;
 }
+
+/** A saved backtest's result: the API response plus the test-period figures shown with it. */
+type SavedResult = BacktestResponse & { test?: TestResults | null };
+type TestResults = { from: string; to: string; performance: Performance };
 
 // Define API URL based on environment - but use useEffect for window access
 let API_URL = "https://algo-api.evoqins.dev"; // Default value during server-side rendering
@@ -64,6 +73,7 @@ interface BacktestSummary {
 interface BacktestParameters extends TrailingParams, ChargesParams, EntryLimitsParams {
   indicators?: IndicatorParams | null;
   targets?: PartialTargetParam[] | null;
+  strategy?: StrategyParams | null;
   x_time: string;
   y_time: string;
   entry_time: string;
@@ -97,6 +107,8 @@ interface BacktestResult {
   stop_loss_hit: boolean;
   target_hit: boolean;
   trailing_stop_hit?: boolean;
+  signal?: string;      // with ticked patterns: the signal that opened the trade
+  signal_name?: string;
   // One entry per tranche when the position was booked at several targets
   exits?: { label: string; lots: number; exit_price: number; exit_time: string; exit_reason: string }[];
 }
@@ -136,6 +148,8 @@ export default function BacktestStrategy() {
   const [indicators, setIndicators] = useState<IndicatorValues>(NO_INDICATORS);
   const [patterns, setPatterns] = useState<PatternValues>(DEFAULT_PATTERNS);
   const [testPeriod, setTestPeriod] = useState<TestPeriod>(NO_TEST_PERIOD);
+  const [strategy, setStrategy] = useState<StrategyValues>(DEFAULT_STRATEGY);
+  const [specs, specsError] = useCatalogue();
   const [endDateBad, setEndDateBad] = useState(false); // the browser holds a date that doesn't exist, e.g. 31/11
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [tab, setTab] = useState<"Trades" | "Analytics">("Trades");
@@ -144,7 +158,11 @@ export default function BacktestStrategy() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [backtestResults, setBacktestResults] = useState<BacktestResponse | null>(null);
-  const [testResults, setTestResults] = useState<{ from: string; to: string; performance: Performance } | null>(null);
+  const [testResults, setTestResults] = useState<TestResults | null>(null);
+  // The settings the results on screen came from (the form may have changed since), for "Save as draft".
+  const [ranSettings, setRanSettings] = useState<SavedSettings | null>(null);
+  // The saved backtest on screen, if one was opened.
+  const [openSaved, setOpenSaved] = useState<{ id: number; name: string; created_at: string } | null>(null);
 
   // API status
   const [apiStatus, setApiStatus] = useState("checking");
@@ -177,14 +195,7 @@ export default function BacktestStrategy() {
 
   // The last settings used in this browser, so a reload doesn't mean typing them all again (Vinod, 9 Dec).
   // Charges are kept separately (useCharges). Nothing saved yet: start date = today.
-  useEffect(() => {
-    let saved: Partial<SavedSettings> | null = null;
-    try {
-      saved = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) ?? "null");
-    } catch {
-      saved = null;
-    }
-    if (saved) {
+  const applySettings = (saved: Partial<SavedSettings>) => {
       if (saved.startDate) setStartDate(saved.startDate);
       if (saved.endDate !== undefined) setEndDate(saved.endDate);
       if (saved.xTime) setXTime(saved.xTime);
@@ -200,6 +211,52 @@ export default function BacktestStrategy() {
       if (saved.indicators) setIndicators(saved.indicators);
       if (saved.patterns) setPatterns({ ...DEFAULT_PATTERNS, ...saved.patterns });
       if (saved.testPeriod) setTestPeriod(saved.testPeriod);
+      setStrategy(saved.strategy ? { ...DEFAULT_STRATEGY, ...saved.strategy } : DEFAULT_STRATEGY);
+      if (saved.charges) setCharges(saved.charges);
+      if (saved.instrument) {
+        setInstrument(saved.instrument);
+        setSelectedSymbol(saved.symbol ?? null);
+      }
+      if (saved.exchange) setSelectedExchange(saved.exchange);
+  };
+
+  const currentSettings = (): SavedSettings => ({ startDate, endDate, xTime, yTime, entryTime, stopLoss, target,
+    lotSize, capital, trailing, targets, entryLimits, indicators, patterns, testPeriod, strategy, charges, instrument,
+    symbol: selectedSymbol, exchange: selectedExchange });
+
+  // Open a saved backtest: its results exactly as saved, and its settings in the form.
+  const openSavedBacktest = async (id: number) => {
+    if (isLoading) {
+      setError("Wait for the running backtest to finish before opening a saved one.");
+      return;
+    }
+    try {
+      const saved = await fetchSaved<Partial<SavedSettings>, SavedResult>(id);
+      applySettings(saved.settings);
+      const { test, ...result } = saved.result;
+      setBacktestResults(result);
+      setTestResults(test ?? null);
+      setRanSettings({ ...currentSettings(), ...saved.settings } as SavedSettings);
+      setOpenSaved({ id: saved.id, name: saved.name, created_at: saved.created_at });
+      setError(null);
+      setTab("Trades");
+      // Opened from "New tab": drop ?saved= so a reload keeps later edits instead of reopening it.
+      if (window.location.search.includes("saved=")) window.history.replaceState(null, "", window.location.pathname);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open the saved backtest.");
+    }
+  };
+
+  useEffect(() => {
+    let saved: Partial<SavedSettings> | null = null;
+    try {
+      saved = JSON.parse(window.localStorage.getItem(SETTINGS_KEY) ?? "null");
+    } catch {
+      saved = null;
+    }
+    if (saved) {
+      const { charges: _ignored, ...rest } = saved; // charges come from their own browser setting
+      applySettings(rest);
     }
     if (!saved?.startDate) {
       const today = new Date();
@@ -209,19 +266,21 @@ export default function BacktestStrategy() {
       setStartDate(`${year}-${month}-${day}`);
     }
     setSettingsLoaded(true);
+    // "New tab" from the saved list: ?saved=<id>
+    const savedId = Number(new URLSearchParams(window.location.search).get("saved"));
+    if (savedId > 0) openSavedBacktest(savedId);
   }, []);
 
   useEffect(() => {
     if (!settingsLoaded) return; // don't overwrite the saved settings with the defaults before they load
-    const s: SavedSettings = { startDate, endDate, xTime, yTime, entryTime, stopLoss, target, lotSize, capital,
-      trailing, targets, entryLimits, indicators, patterns, testPeriod };
+    const { charges: _kept, ...s } = currentSettings(); // charges are kept by useCharges
     try {
       window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
     } catch {
       // storage full or blocked: the page still works, it just won't remember
     }
   }, [settingsLoaded, startDate, endDate, xTime, yTime, entryTime, stopLoss, target, lotSize, capital, trailing,
-    targets, entryLimits, indicators, patterns, testPeriod]);
+    targets, entryLimits, indicators, patterns, testPeriod, strategy]);
 
   // Update symbol search to include exchange
   const searchSymbols = async (query: string) => {
@@ -283,6 +342,10 @@ export default function BacktestStrategy() {
       setError("The end date is before the start date.");
       return;
     }
+    if (!strategy.orb && strategy.patterns.length === 0) {
+      setError("Tick ORB or at least one candlestick pattern to trade.");
+      return;
+    }
     const testOn = Boolean(testPeriod.start);
     if (testOn && testPeriod.end && testPeriod.end < testPeriod.start) {
       setError("The test period ends before it starts.");
@@ -291,6 +354,7 @@ export default function BacktestStrategy() {
     setIsLoading(true);
     setError(null);
     setTestResults(null);
+    const settingsUsed = currentSettings();
 
     const body = {
       start_date: startDate,
@@ -309,6 +373,7 @@ export default function BacktestStrategy() {
       ...indicatorsRequest(indicators),
       ...capitalRequest(capital),
       ...patternsRequest(patterns),
+      ...strategyRequest(strategy),
     };
 
     try {
@@ -330,17 +395,20 @@ export default function BacktestStrategy() {
 
       const data = await response.json();
       setBacktestResults(data);
+      setRanSettings(settingsUsed);
+      setOpenSaved(null);
       const notes: string[] = Array.isArray(data.warnings) ? [...data.warnings] : [];
 
       if (testOn) {
-        // The same settings on the test dates, ORB only (the pattern analysis is what makes runs long).
+        // The same settings and strategy on the test dates, without the all-pattern analysis (that is what makes
+        // runs long). The ticked patterns keep their optional switches.
         const from = testPeriod.start, to = testPeriod.end || testPeriod.start;
         try {
           const r = await fetch(`${API_URL}/backtest`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...body, start_date: from, end_date: to,
-              patterns: { enabled: false, options: {}, tweezer_atr_pct: 10 } }),
+              patterns: { ...body.patterns, enabled: false } }),
           });
           if (r.ok) {
             const t = await r.json();
@@ -366,6 +434,8 @@ export default function BacktestStrategy() {
   };
 
 
+  const hasSignals = Boolean(backtestResults?.results.some((r) => r.signal));
+
   // Format date for display
   const formatDate = (dateString: string) => {
     if (!dateString) return '';
@@ -383,7 +453,7 @@ export default function BacktestStrategy() {
           const symbolResponse = await fetch(`${API_URL}/symbols/256265`);
           if (symbolResponse.ok) {
             const symbol = await symbolResponse.json();
-            setSelectedSymbol(symbol);
+            setSelectedSymbol((prev) => prev ?? symbol); // keep an instrument restored from saved settings
           }
         } catch (e) {
           console.error("Error fetching default symbol:", e);
@@ -612,7 +682,9 @@ export default function BacktestStrategy() {
         </div>
 
         <IndicatorFields value={indicators} onChange={setIndicators} />
-        <PatternFields value={patterns} onChange={setPatterns} />
+        <StrategyFields value={strategy} onChange={setStrategy} specs={specs} error={specsError} />
+        <PatternFields value={patterns} onChange={setPatterns} chosen={strategy.patterns} specs={specs}
+          error={specsError} />
         <EntryLimitsFields value={entryLimits} onChange={setEntryLimits}
           note="Empty = until Y time. A trade already open still runs to its SL, target or Y time." />
         <TargetsFields rows={targets} onChange={setTargets} />
@@ -638,6 +710,12 @@ export default function BacktestStrategy() {
         )}
       </div>
 
+      <SavedBacktests<SavedSettings, SavedResult> page="orb" openId={openSaved?.id ?? null}
+        onOpen={openSavedBacktest}
+        onDeleted={(id) => { if (openSaved?.id === id) setOpenSaved(null); }}
+        current={!isLoading && backtestResults && ranSettings
+          ? { settings: ranSettings, result: { ...backtestResults, test: testResults } } : null} />
+
       {/* Backtest Results Summary */}
       <div className="p-6 bg-white rounded-xl shadow-md lg:col-span-2 mt-4">
         <h2 className="mb-4 text-lg font-medium text-slate-900">Backtest Results</h2>
@@ -650,6 +728,14 @@ export default function BacktestStrategy() {
           </div>
         ) : (
           <div>
+            {openSaved && (
+              <div className="mb-4 p-3 text-sm rounded-lg bg-cyan-50 text-cyan-900">
+                Showing the saved backtest <b>{openSaved.name}</b> (saved{" "}
+                {new Date(openSaved.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}),
+                as it was saved. Its settings are in the form; running a backtest shows a new result and leaves this one
+                unchanged.
+              </div>
+            )}
             <div className="mb-6">
               <h3 className="mb-2 text-md font-medium text-slate-800">Parameters</h3>
               <div className="p-4 bg-slate-50 rounded-lg">
@@ -661,6 +747,12 @@ export default function BacktestStrategy() {
                       {backtestResults.parameters.end_date !== backtestResults.parameters.start_date &&
                         ` - ${formatDate(backtestResults.parameters.end_date)}`
                       }
+                    </span>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-sm text-slate-500">Strategy:</span>
+                    <span className="ml-2 font-medium text-slate-900">
+                      {strategyLabel(backtestResults.parameters.strategy, specs)}
                     </span>
                   </div>
                   <div>
@@ -761,7 +853,9 @@ export default function BacktestStrategy() {
             <Tabs tabs={["Trades", "Analytics"]} active={tab} onChange={setTab} />
             {tab === "Analytics" ? (
               <>
-                <Analytics trades={backtestResults.results} unitNote="One trade per day." performance={backtestResults.performance} />
+                <Analytics trades={backtestResults.results} performance={backtestResults.performance}
+                  unitNote={backtestResults.parameters.strategy?.patterns?.length
+                    ? "One trade per position; a day can have several." : "One trade per day."} />
                 <PatternTable data={backtestResults.patterns} />
               </>
             ) : (
@@ -774,6 +868,7 @@ export default function BacktestStrategy() {
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Date</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Highest High (HH)</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Lowest Low (LL)</th>
+                      {hasSignals && <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Signal</th>}
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Position</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Entry Price</th>
                       <th className="px-3 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">Exit Price</th>
@@ -792,6 +887,7 @@ export default function BacktestStrategy() {
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{formatDate(result.date)}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.high?.toFixed(2)}</td>
                         <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.low?.toFixed(2)}</td>
+                        {hasSignals && <td className="px-3 py-2 whitespace-nowrap text-sm text-slate-900">{result.signal_name || "—"}</td>}
                         <td className="px-3 py-2 whitespace-nowrap text-sm">
                           <span className={`inline-flex rounded-full px-2 text-xs font-semibold ${result.position === "LONG"
                             ? "bg-cyan-100 text-cyan-800"
