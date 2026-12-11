@@ -280,7 +280,7 @@ export default function BacktestStrategy() {
       // storage full or blocked: the page still works, it just won't remember
     }
   }, [settingsLoaded, startDate, endDate, xTime, yTime, entryTime, stopLoss, target, lotSize, capital, trailing,
-    targets, entryLimits, indicators, patterns, testPeriod, strategy]);
+    targets, entryLimits, indicators, patterns, testPeriod, strategy, instrument, selectedSymbol, selectedExchange]);
 
   // Update symbol search to include exchange
   const searchSymbols = async (query: string) => {
