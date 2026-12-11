@@ -42,8 +42,10 @@ export interface StrategyParams { orb: boolean; patterns: string[]; timeframe: n
 export function strategyLabel(s: StrategyParams | null | undefined, specs?: PatternSpec[] | null): string {
   if (!s || s.patterns.length === 0) return "ORB";
   const name = (k: string) => specs?.find((p) => p.key === k)?.name ?? k;
-  const list = s.patterns.map(name).join(", ");
-  return `${s.orb ? "ORB + " : ""}${list} (${s.timeframe}M candles), whichever comes first`;
+  const list = s.patterns.map(name).join(" or ");
+  return s.orb
+    ? `ORB confirmed by ${list} (${s.timeframe}M candles), at most one trade a day`
+    : `${list} (${s.timeframe}M candles), whichever comes first`;
 }
 
 export function patternsRequest(v: PatternValues) {
@@ -87,7 +89,7 @@ export function StrategyFields({ value, onChange, specs, error }: {
       <div className="text-sm font-medium text-slate-700">Strategy: what this backtest trades</div>
       <label className="mt-2 flex items-center gap-2 text-sm text-slate-700">
         <input type="checkbox" checked={value.orb} onChange={() => onChange({ ...value, orb: !value.orb })} />
-        <span>ORB breakout</span>
+        <span>ORB breakout{value.patterns.length > 0 ? ", confirmed by a ticked pattern" : ""}</span>
       </label>
       <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-slate-700">
         <span>Candlestick patterns ({value.patterns.length ? `${value.patterns.length} ticked` : "none"})</span>
@@ -118,11 +120,14 @@ export function StrategyFields({ value, onChange, specs, error }: {
       </div>
       {nothing && <p className="mt-2 text-xs text-red-700">Tick ORB or at least one pattern.</p>}
       <p className="mt-2 text-xs text-slate-500">
-        ORB alone is the usual backtest. With patterns ticked, the backtest is one strategy that takes whichever ticked
-        signal comes first: one position at a time, and after it closes the next signal that forms can enter. Each
-        signal trades at most once a day, so a day can have several trades, and each is its own row in Trades. SL,
-        target(s), trailing, the entry window, &quot;no new trades from&quot;, indicator filters and charges are this
-        page&apos;s settings. The optional conditions below apply to the ticked patterns.
+        <b>ORB alone</b> is the usual backtest. <b>ORB with patterns ticked</b>: at most one trade a day, taken only when
+        the ORB breakout happens (as the ORB backtest sees it, indicator filters included) and a ticked pattern then
+        forms in the same direction; the trade enters at that pattern&apos;s entry. No confirming pattern, no trade.
+        <b>Patterns without ORB</b>: whichever ticked pattern comes first, one position at a time; after it closes the
+        next ticked pattern that forms can enter, each pattern at most once a day, so a day can have several trades.
+        Each trade is its own row in Trades. SL, target(s), trailing, the entry window, &quot;no new trades
+        from&quot;, indicator filters and charges are this page&apos;s settings. The optional conditions below apply
+        to the ticked patterns.
       </p>
     </div>
   );
