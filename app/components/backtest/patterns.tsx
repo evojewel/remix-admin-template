@@ -121,8 +121,10 @@ export function StrategyFields({ value, onChange, specs, error }: {
       {nothing && <p className="mt-2 text-xs text-red-700">Tick ORB or at least one pattern.</p>}
       <p className="mt-2 text-xs text-slate-500">
         <b>ORB alone</b> is the usual backtest. <b>ORB with patterns ticked</b>: at most one trade a day, taken only when
-        the ORB breakout happens (as the ORB backtest sees it, indicator filters included) and a ticked pattern then
-        forms in the same direction; the trade enters at that pattern&apos;s entry. No confirming pattern, no trade.
+        the ORB breakout happens (as the ORB backtest sees it, indicator filters included) and the breakout candle
+        itself (the candle of the chosen timeframe that contains the breakout minute) forms a ticked pattern in the
+        same direction; the trade enters at that pattern&apos;s entry. A pattern later in the day doesn&apos;t count. No
+        confirming pattern on the breakout candle, no trade.
         <b>Patterns without ORB</b>: whichever ticked pattern comes first, one position at a time; after it closes the
         next ticked pattern that forms can enter, each pattern at most once a day, so a day can have several trades.
         Each trade is its own row in Trades. SL, target(s), trailing, the entry window, &quot;no new trades
