@@ -4,8 +4,7 @@ import type {
   MetaFunction,
 } from "@remix-run/node";
 import { json, redirect } from "@remix-run/node";
-import { Link, useNavigate, useFetcher } from "@remix-run/react";
-import { useState, useEffect } from "react";
+import { useFetcher } from "@remix-run/react";
 
 import { getSession, createUserSession } from "../session.server";
 
@@ -31,95 +30,43 @@ export async function loader({ request }: LoaderFunctionArgs) {
   return null;
 }
 
+// The password is checked here, on the server, against the algo API. A session is created only when the API
+// accepts it; the browser can't ask for a session on its own.
+const API_URL: string = import.meta.env.VITE_API_BASE_URL || "https://algo-api.evoqins.dev";
+
 export async function action({ request }: ActionFunctionArgs) {
   const formData = await request.formData();
-  const intent = formData.get("intent") as string;
-  
-  if (intent === "create-session") {
-    const userId = formData.get("userId") as string;
-    const email = formData.get("email") as string;
-    
-    if (!userId || !email) {
-      return json({ error: "Missing user information" }, { status: 400 });
-    }
-    
-    // Create session and redirect to dashboard
-    return createUserSession({
-      request,
-      userId,
-      redirectTo: "/dashboard",
-    });
+  const email = String(formData.get("email") || "").trim();
+  const password = String(formData.get("password") || "");
+  if (!email || !password) {
+    return json({ error: "Enter your email and password" }, { status: 400 });
   }
-  
-  return json({ error: "Invalid intent" }, { status: 400 });
+
+  let result: { success?: boolean; message?: string; user_id?: string } = {};
+  try {
+    const response = await fetch(`${API_URL}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    if (!response.ok) {
+      return json({ error: "Login failed. Please try again." }, { status: 502 });
+    }
+    result = await response.json();
+  } catch {
+    return json({ error: "Login failed. Please check your connection and try again." }, { status: 502 });
+  }
+
+  if (!result.success) {
+    return json({ error: result.message || "Invalid email or password" }, { status: 401 });
+  }
+  return createUserSession({ request, userId: result.user_id || "1", redirectTo: "/dashboard" });
 }
 
-
-
 export default function LogIn() {
-  const fetcher = useFetcher();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [API_URL, setApiUrl] = useState("https://algo-api.evoqins.dev");
-
-  // Set API URL based on environment (client-side like other components)
-  useEffect(() => {
-    const apiUrl = import.meta.env.VITE_API_BASE_URL || 
-      (window.location.hostname === "localhost" 
-        ? "http://localhost:8000"
-        : "https://algo-api.evoqins.dev");
-    setApiUrl(apiUrl);
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setIsSubmitting(true);
-    setError(null);
-
-    const formData = new FormData(e.currentTarget);
-    const email = formData.get("email") as string;
-    const password = formData.get("password") as string;
-
-    try {
-      // Step 1: Call the external API directly (client-side like other components)
-      const response = await fetch(`${API_URL}/auth/login`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          email,
-          password,
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
-
-      const loginResult = await response.json();
-
-      if (loginResult.success) {
-        // Step 2: Create session via server-side action and redirect
-        fetcher.submit(
-          {
-            intent: "create-session",
-            userId: loginResult.user_id || email,
-            email: email,
-          },
-          { method: "post" }
-        );
-      } else {
-        // Show error message from backend
-        setError(loginResult.message);
-        setIsSubmitting(false);
-      }
-    } catch (error) {
-      console.error("Login error:", error);
-      setError("Login failed. Please check your connection and try again.");
-      setIsSubmitting(false);
-    }
-  };
+  const fetcher = useFetcher<typeof action>();
+  const isSubmitting = fetcher.state !== "idle";
+  const error = fetcher.data && "error" in fetcher.data ? fetcher.data.error : null;
 
   return (
     <div className="flex min-h-screen flex-col justify-center py-12 sm:px-6 lg:px-8">
@@ -131,7 +78,7 @@ export default function LogIn() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white px-4 py-8 shadow sm:rounded-lg sm:px-10">
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <fetcher.Form method="post" className="space-y-6">
             <div className="space-y-2">
               <Label htmlFor="email">Email address</Label>
               <Input
@@ -162,7 +109,7 @@ export default function LogIn() {
                 {isSubmitting ? "Signing in..." : "Sign in"}
               </Button>
             </div>
-          </form>
+          </fetcher.Form>
         </div>
       </div>
     </div>

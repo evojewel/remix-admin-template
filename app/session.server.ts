@@ -4,7 +4,9 @@ const sessionSecret = process.env.SESSION_SECRET || "default-secret-key";
 
 export const sessionStorage = createCookieSessionStorage({
   cookie: {
-    name: "__session",
+    // Renamed 22 Dec 2026 with the password change, so every session made under the old login ends.
+    name: "__algo_session",
+    maxAge: 60 * 60 * 24 * 7,
     httpOnly: true,
     path: "/",
     sameSite: "lax",
