@@ -92,6 +92,10 @@ interface PaperTrade {
   exit_type?: string | null;
   gross?: number | null;
   charges?: number | null;
+  entry_charges?: number | null;
+  exit_charges?: number | null;
+  charges_estimate?: number | null;
+  charges_source?: string | null;
   net?: number | null;
   pnl_pct?: number | null;
   remarks: string;
@@ -196,6 +200,12 @@ const money = (n?: number | null) =>
   n == null ? "" : `${n < 0 ? "-" : ""}₹${Math.abs(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const pnlClass = (n?: number | null) => (n == null ? "" : n > 0 ? "text-green-700" : n < 0 ? "text-red-700" : "");
 
+// Charges: an estimate while the trade is open (the buy's charges + the sell's at the entry price, as Kite's
+// order window shows); after the exit, buy + sell from Kite's contract-note calculator.
+const chargesNote = (t: { charges?: number | null; charges_estimate?: number | null; charges_source?: string | null }) =>
+  [t.charges == null && t.charges_estimate != null ? "Estimated round trip, if it sold at the entry price" : "",
+   t.charges_source || ""].filter(Boolean).join(" · ");
+
 const DAY_STATUS: Record<string, string> = {
   watching: "Recording the range", waiting_breakout: "Waiting for breakout", in_trade: "In trade",
   done: "Done for today", not_trade_day: "Not a trading day", waiting: "Waiting for data",
@@ -224,7 +234,9 @@ function toCsv(rows: PaperTrade[]): string {
     ["Entry time", (t) => t.entry_time], ["Entry price", (t) => t.entry_price], ["Entry price source", (t) => t.entry_source],
     ["Exit type", (t) => t.exit_type], ["Exit time", (t) => t.exit_time], ["Exit price", (t) => t.exit_price],
     ["Exit price source", (t) => t.exit_source], ["NIFTY exit", (t) => t.nifty_exit],
-    ["P&L", (t) => t.gross], ["P&L %", (t) => t.pnl_pct], ["Charges", (t) => t.charges], ["Net P&L", (t) => t.net],
+    ["P&L", (t) => t.gross], ["P&L %", (t) => t.pnl_pct], ["Charges", (t) => t.charges], ["Buy charges", (t) => t.entry_charges],
+    ["Sell charges", (t) => t.exit_charges], ["Estimated charges at entry", (t) => t.charges_estimate],
+    ["Charges source", (t) => t.charges_source], ["Net P&L", (t) => t.net],
     ["Remarks", (t) => t.remarks],
   ];
   const esc = (v: unknown) => {
@@ -709,7 +721,13 @@ export default function LiveTrading() {
                   </td>
                   <td className={`px-2 py-2 whitespace-nowrap ${pnlClass(t.gross)}`}>{money(t.gross)}</td>
                   <td className={`px-2 py-2 whitespace-nowrap ${pnlClass(t.pnl_pct)}`}>{t.pnl_pct == null ? "" : `${t.pnl_pct}%`}</td>
-                  <td className="px-2 py-2 whitespace-nowrap">{money(t.charges)}</td>
+                  <td className="px-2 py-2 whitespace-nowrap" title={chargesNote(t)}>
+                    {t.charges != null ? money(t.charges) : t.charges_estimate != null ? `≈ ${money(t.charges_estimate)}` : ""}
+                    {t.charges == null && t.charges_estimate != null && <div className="text-xs text-gray-500">estimate</div>}
+                    {t.charges != null && t.exit_charges != null && (
+                      <div className="text-xs text-gray-500">buy {money(t.entry_charges)} + sell {money(t.exit_charges)}</div>
+                    )}
+                  </td>
                   <td className={`px-2 py-2 whitespace-nowrap font-medium ${pnlClass(t.net)}`}>{money(t.net)}</td>
                   <td className="px-2 py-2 min-w-[12rem]">
                     <textarea rows={2} className="w-full px-2 py-1 border rounded border-slate-300"
